@@ -111,14 +111,14 @@ BASE_FIELDS = ["opened", "symbol", "entry", *[f"ret_{h}m" for h in HORIZONS], "u
 
 # ================= utilities =================
 def money(x):
-    return f"${x/1e6:.2f} млн" if x >= 1e6 else f"${x/1e3:.0f} тыс" if x >= 1e3 else f"${x:.0f}"
+    return f"${x/1e6:.2f}M" if x >= 1e6 else f"${x/1e3:.0f}K" if x >= 1e3 else f"${x:.0f}"
 
 def px(p):
     return f"{p:,.6f}".rstrip("0").rstrip(".") if p < 1 else f"{p:,.2f}"
 
 def ago(sec):
     sec = int(sec)
-    return f"{sec // 3600} ч {sec % 3600 // 60} мин" if sec >= 3600 else f"{sec // 60} мин {sec % 60} с"
+    return f"{sec // 3600} h {sec % 3600 // 60} min" if sec >= 3600 else f"{sec // 60} min {sec % 60} s"
 
 def us_market_open(ts):
     """NYSE/Nasdaq regular session: Mon–Fri 14:30–21:00 UTC (holidays and daylight saving time ignored)."""
@@ -138,7 +138,7 @@ def append_csv(name, fields, row):
         if header != fields:   # journal from an older version: set it aside and start a new one
             old = path.replace(".csv", f"_old_{datetime.now(TZ).strftime('%Y%m%d_%H%M%S')}.csv")
             os.rename(path, old)
-            log.info("Старый журнал %s переименован в %s", name, os.path.basename(old))
+            log.info("Old journal %s renamed to %s", name, os.path.basename(old))
     new = not os.path.exists(path)
     with open(path, "a", newline="", encoding="utf-8") as f:
         w = csv.DictWriter(f, fieldnames=fields)
@@ -208,7 +208,7 @@ class Signal:
 
     @property
     def who(self):
-        return "покупатель" if self.dir == "buy" else "продавец"
+        return "buyer" if self.dir == "buy" else "seller"
 
     def row(self):
         return {"opened": stamp(self.t0), "symbol": self.sym, "type": self.type, "direction": self.dir,
@@ -216,7 +216,7 @@ class Signal:
                 "price": self.price, "x_median": round(self.mult, 1),
                 "dist_pct": round(self.dist, 3), "entry": self.entry,
                 **{f"ret_{h}m": round(self.rets[h], 4) for h in HORIZONS},
-                "fate": self.fate or ("стояла" if self.type == "wall" else ""),
+                "fate": self.fate or ("stood" if self.type == "wall" else ""),
                 "fate_after_s": round(self.fate_t - self.t0) if self.fate_t else "",
                 "us_market_open": us_market_open(self.t0)}
 
@@ -229,9 +229,9 @@ class Signal:
         s = cls.__new__(cls); s.__dict__.update(d); s.rets = {int(k): v for k, v in d["rets"].items()}; return s
 
     def line(self, mid=None):
-        kind = "заявка" if self.type == "wall" else "сделка"
-        done = " · ".join(f"{h} мин: {self.rets[h]:+.2f}%" for h in HORIZONS if h in self.rets)
-        now = f"сейчас {(mid - self.entry) / self.entry * 100 * self.sign:+.2f}%" if mid else ""
+        kind = "order" if self.type == "wall" else "trade"
+        done = " · ".join(f"{h} min: {self.rets[h]:+.2f}%" for h in HORIZONS if h in self.rets)
+        now = f"now {(mid - self.entry) / self.entry * 100 * self.sign:+.2f}%" if mid else ""
         fate = f" · {self.fate}" if self.fate else ""
         ser = f" ×{self.orders}" if self.orders > 1 else ""
         return (f"{self.sym} {kind}{ser} {self.who} {money(self.usd)} ({stamp(self.t0)[11:16]}): "
@@ -260,20 +260,20 @@ def load_open():
     try:
         d = json.load(open(path, encoding="utf-8"))
         if d.get("v") != STATE_VERSION:
-            log.info("open.json от старой версии — открытые позиции не восстанавливаю")
+            log.info("open.json is from an older version — open positions not restored")
             return [], []
         return ([Signal.from_dict(x) for x in d.get("signals", []) if x["sym"] in SYMBOLS],
                 [Baseline.from_dict(x) for x in d.get("baseline", []) if x["sym"] in SYMBOLS])
     except Exception as e:
-        log.warning("Не смог прочитать %s: %s", OPEN_FILE, e)
+        log.warning("Could not read %s: %s", OPEN_FILE, e)
         return [], []
 
 
 # ================= experiment results =================
 GROUPS = [
-    ("🪙 Крипта", lambda r: r["symbol"] not in STOCKS),
-    ("📈 Акции — биржа США открыта", lambda r: r["symbol"] in STOCKS and r["us_market_open"] == "1"),
-    ("🌙 Акции — биржа США закрыта", lambda r: r["symbol"] in STOCKS and r["us_market_open"] == "0"),
+    ("🪙 Crypto", lambda r: r["symbol"] not in STOCKS),
+    ("📈 Stocks — US exchange open", lambda r: r["symbol"] in STOCKS and r["us_market_open"] == "1"),
+    ("🌙 Stocks — US exchange closed", lambda r: r["symbol"] in STOCKS and r["us_market_open"] == "0"),
 ]
 
 
@@ -281,20 +281,20 @@ def verdict(rets, coin):
     net = [r - FEE_PCT for r in rets]
     n, mean = len(net), statistics.mean(net)
     win = sum(x > 0 for x in net) / n * 100
-    L = [f"    Сигналов: {n} · в плюсе: {win:.0f}%"
-         + (f" (монетка {coin:.0f}%)" if coin is not None else "")
-         + f" · в среднем: {mean:+.2f}% на сделку"]
+    L = [f"    Signals: {n} · positive: {win:.0f}%"
+         + (f" (coin flip {coin:.0f}%)" if coin is not None else "")
+         + f" · mean: {mean:+.2f}% per trade"]
     if n < MIN_SIGNALS:
-        L.append(f"    ⏳ мало данных ({n} из {MIN_SIGNALS})")
+        L.append(f"    ⏳ not enough data ({n} of {MIN_SIGNALS})")
         return L
     margin = 1.96 * statistics.stdev(net) / math.sqrt(n)
     against = statistics.mean([-r - FEE_PCT for r in rets])
     if mean - margin > 0:
-        L.append(f"    ✅ умные деньги видны — за ними выгодно идти (даже в худшем случае {mean - margin:+.2f}%)")
+        L.append(f"    ✅ smart money is visible — following it pays (even in the worst case {mean - margin:+.2f}%)")
     elif against - margin > 0:
-        L.append(f"    🔄 работает наоборот — выгоднее идти ПРОТИВ крупного объёма ({against:+.2f}%)")
+        L.append(f"    🔄 works the other way — better to go AGAINST large volume ({against:+.2f}%)")
     else:
-        L.append(f"    ❌ преимущества нет — ни «за», ни «против» не заработать после комиссии (±{margin:.2f}%)")
+        L.append(f"    ❌ no edge — neither following nor fading pays after fees (±{margin:.2f}%)")
     return L
 
 
@@ -315,12 +315,12 @@ def _norm(rows):
 def stats_text():
     sig, base = _norm(read_csv("signals.csv")), _norm(read_csv("baseline.csv"))
     col = f"ret_{MAIN_H}m"
-    L = ["📊 <b>Эксперимент: видны ли умные деньги?</b>",
-         f"Результат через {MAIN_H} мин после сигнала, комиссия {FEE_PCT}% учтена.",
-         "«В плюсе» — доля сигналов, где идти за крупным игроком было бы выгодно.",
-         "🎲 Монетка — случайный вход; это планка, которую надо побить.\n"]
+    L = ["📊 <b>Experiment: is smart money visible?</b>",
+         f"Result {MAIN_H} min after the signal, {FEE_PCT}% fee included.",
+         "\"Positive\" — share of signals where following the large player would have paid.",
+         "🎲 Coin flip — a random entry; this is the bar to beat.\n"]
     if not sig and not base:
-        return "\n".join(L) + f"Пока пусто: первые итоги появятся через {HORIZONS[-1]} мин после первого сигнала."
+        return "\n".join(L) + f"Nothing yet: first results will appear {HORIZONS[-1]} min after the first signal."
     for gname, fits in GROUPS:
         g_sig = [r for r in sig if fits(r)]
         g_base = [r for r in base if fits(r)]
@@ -332,40 +332,40 @@ def stats_text():
             r = [float(b[col]) for b in g_base]
             both = r + [-x for x in r]
             coin = sum(x - FEE_PCT > 0 for x in both) / len(both) * 100
-            L.append(f"  🎲 Монетка: {len(r)} входов, в плюсе {coin:.0f}%")
-        for typ, title in (("trade", "💥 Крупные сделки"), ("wall", "🧱 Крупные заявки")):
+            L.append(f"  🎲 Coin flip: {len(r)} entries, positive {coin:.0f}%")
+        for typ, title in (("trade", "💥 Large trades"), ("wall", "🧱 Large orders")):
             rows = [x for x in g_sig if x["type"] == typ]
             L.append(f"  {title}")
             if not rows:
-                L.append("    пока нет закрытых сигналов")
+                L.append("    no closed signals yet")
                 continue
             L += verdict([float(x[col]) for x in rows], coin)
             by = {}
-            for dname, dkey in (("за покупателями", "buy"), ("за продавцами", "sell")):
+            for dname, dkey in (("following buyers", "buy"), ("following sellers", "sell")):
                 part = [float(x[col]) - FEE_PCT for x in rows if x["direction"] == dkey]
                 if part:
                     by[dkey] = statistics.mean(part)
                     win = sum(p > 0 for p in part) / len(part) * 100
-                    L.append(f"    {dname}: {len(part)} сигн., в плюсе {win:.0f}%, в среднем {by[dkey]:+.2f}%")
+                    L.append(f"    {dname}: {len(part)} signals, positive {win:.0f}%, mean {by[dkey]:+.2f}%")
             if len(by) == 2:
                 neutral = (by["buy"] + by["sell"]) / 2
-                L.append(f"    ⚖️ без учёта тренда: {neutral:+.2f}% (среднее покупок и продаж поровну)")
+                L.append(f"    ⚖️ trend-neutral: {neutral:+.2f}% (buys and sells weighted equally)")
                 if by["buy"] * by["sell"] < 0 and abs(by["buy"] - by["sell"]) > 0.3:
-                    L.append("    ⚠️ одна сторона в плюсе, другая в минусе — это тренд рынка, а не умные деньги")
+                    L.append("    ⚠️ one side positive, the other negative — that is the market trend, not smart money")
             if typ == "trade":   # hypothesis: the larger the series, the "smarter" the money
-                for lo, hi, name in ((0, 1e6, "до $1 млн"), (1e6, 5e6, "$1–5 млн"), (5e6, float("inf"), "от $5 млн")):
+                for lo, hi, name in ((0, 1e6, "under $1M"), (1e6, 5e6, "$1–5M"), (5e6, float("inf"), "$5M and more")):
                     part = [float(x[col]) - FEE_PCT for x in rows if lo <= float(x["usd"]) < hi]
                     if part:
                         win = sum(p > 0 for p in part) / len(part) * 100
-                        L.append(f"    {name}: {len(part)} сигн., в плюсе {win:.0f}%, в среднем {statistics.mean(part):+.2f}%")
+                        L.append(f"    {name}: {len(part)} signals, positive {win:.0f}%, mean {statistics.mean(part):+.2f}%")
             if typ == "wall":
-                for fate, txt in (("сняли", "👻 убрали до подхода цены"), ("съели", "🍽 съели"),
-                                  ("удержала", "🛡 удержали цену"), ("стояла", "⏸ простояли без касания")):
+                for fate, txt in (("pulled", "👻 pulled before price arrived"), ("eaten", "🍽 eaten"),
+                                  ("held", "🛡 held the price"), ("stood", "⏸ stood untouched")):
                     part = [float(x[col]) - FEE_PCT for x in rows if x["fate"] == fate]
                     if part:
-                        L.append(f"    {txt}: {len(part) / len(rows) * 100:.0f}%, результат {statistics.mean(part):+.2f}%")
+                        L.append(f"    {txt}: {len(part) / len(rows) * 100:.0f}%, result {statistics.mean(part):+.2f}%")
         L.append("")
-    L.append(f"Вердикт ставится после {MIN_SIGNALS}+ сигналов в группе.")
+    L.append(f"A verdict is given after {MIN_SIGNALS}+ signals per group.")
     return "\n".join(L)
 
 
@@ -376,7 +376,7 @@ class WhaleBot:
         self.books = {s: OrderBook() for s in SYMBOLS}
         self.open, self.bases = load_open()
         if self.open or self.bases:
-            log.info("Восстановил с диска: %s открытых позиций, %s входов монетки", len(self.open), len(self.bases))
+            log.info("Restored from disk: %s open positions, %s coin-flip entries", len(self.open), len(self.bases))
         self.last_save = 0
         self.candidates = {}            # (sym, dir, price) -> (first_seen, usd, mult)
         self.smc = smc_live.SMCEngine(self, SYMBOLS) if smc_live.ENABLED else None
@@ -450,7 +450,7 @@ class WhaleBot:
             if val < SYMBOLS[sym][1]:
                 continue
             d = "buy" if side == "Buy" else "sell"
-            act = "КУПИЛ" if d == "buy" else "ПРОДАЛ"
+            act = "BOUGHT" if d == "buy" else "SOLD"
             rng = px(lo) if lo == hi else f"{px(lo)}–{px(hi)}"
             # series: an order in the same direction soon after the previous one is added to the open signal
             series = next((x for x in self.open if x.type == "trade" and x.sym == sym and x.dir == d
@@ -459,19 +459,19 @@ class WhaleBot:
                 series.usd += val; series.orders += 1; series.last_t = now
                 series.max_order = max(series.max_order, val)
                 if ALERT_SERIES:
-                    await self.send(f"↪️ {sym}: ещё {act} {money(val)} ({rng}) — "
-                                    f"серия: {series.orders} ордеров, всего {money(series.usd)}")
+                    await self.send(f"↪️ {sym}: {act} another {money(val)} ({rng}) — "
+                                    f"series: {series.orders} orders, total {money(series.usd)}")
                 continue
             # entry no better than the trade price itself: we only see the trade after it has happened
             mid = self.books[sym].mid() or (lo + hi) / 2
             entry = max(mid, hi) if d == "buy" else min(mid, lo)
             self.open.append(Signal(sym, "trade", d, val, (lo + hi) / 2, entry, now))
             if ALERT_TRADES:
-                await self.send(f"💥 <b>{sym}: крупный игрок {act} по рынку</b>\n"
-                                f"Объём: <b>{money(val)}</b> одним ордером, цена {rng}\n"
-                                f"📝 Проверка: виртуально {'покупаю' if d == 'buy' else 'продаю'} по {px(entry)}, "
-                                f"смотрю результат через {', '.join(map(str, HORIZONS))} мин. "
-                                f"Следующие ордера в ту же сторону в течение {TRADE_COOLDOWN:.0f} с войдут в эту же серию")
+                await self.send(f"💥 <b>{sym}: a large player {act} at market</b>\n"
+                                f"Size: <b>{money(val)}</b> in one order, price {rng}\n"
+                                f"📝 Test: virtual {'buy' if d == 'buy' else 'sell'} at {px(entry)}, "
+                                f"checking the result after {', '.join(map(str, HORIZONS))} min. "
+                                f"Further orders in the same direction within {TRADE_COOLDOWN:.0f} s join this series")
 
     async def ws_loop(self):
         topics = [f"orderbook.{DEPTH}.{s}" for s in SYMBOLS] + [f"publicTrade.{s}" for s in SYMBOLS]
@@ -481,7 +481,7 @@ class WhaleBot:
                 async with self.s.ws_connect(WS_URL) as ws:
                     for i in range(0, len(topics), 10):
                         await ws.send_json({"op": "subscribe", "args": topics[i:i + 10]})
-                    log.info("Подключён к Bybit: %s", ", ".join(SYMBOLS))
+                    log.info("Connected to Bybit: %s", ", ".join(SYMBOLS))
                     self.ws_ok, backoff = True, 1
                     pinger = asyncio.create_task(self._ping(ws))
                     try:
@@ -490,16 +490,16 @@ class WhaleBot:
                                 break
                             m = json.loads(msg.data)
                             if m.get("op") == "subscribe" and not m.get("success", True):
-                                log.error("Bybit не принял тикер: %s — проверь название в SYMBOLS", m.get("ret_msg"))
+                                log.error("Bybit rejected a ticker: %s — check the name in SYMBOLS", m.get("ret_msg"))
                             r = self.handle(m)
                             if r:
                                 await r
                     finally:
                         pinger.cancel()
             except Exception as e:
-                log.warning("Связь с Bybit: %s", e)
+                log.warning("Bybit connection: %s", e)
             self.ws_ok = False
-            log.info("Переподключение через %s с", backoff)
+            log.info("Reconnecting in %s s", backoff)
             await asyncio.sleep(backoff)
             backoff = min(backoff * 2, 60)
 
@@ -539,16 +539,16 @@ class WhaleBot:
             self.open = [x for x in self.open if x.sym != sym]
             self.bases = [x for x in self.bases if x.sym != sym]
             self.candidates = {k: v for k, v in self.candidates.items() if k[0] != sym}
-            reason = "стакан не обновляется" if no_feed else f"цена не меняется {STALE_MIN:.0f} мин"
-            log.info("%s: %s — пауза, выброшено позиций: %s", sym, reason, len(killed))
+            reason = "order book not updating" if no_feed else f"price unchanged for {STALE_MIN:.0f} min"
+            log.info("%s: %s — paused, positions discarded: %s", sym, reason, len(killed))
             if SMART_ENABLED:
-                await self.send(f"⏸ <b>{sym}</b>: {reason} — похоже, рынок стоит. Замеры на паузе, "
-                                f"{len(killed)} открытых позиций не идут в статистику (их цена была бы недостоверной).")
+                await self.send(f"⏸ <b>{sym}</b>: {reason} — the market seems frozen. Measurements paused, "
+                                f"{len(killed)} open positions excluded from the stats (their price would be unreliable).")
         elif not stale and sym in self.stale:
             self.stale.discard(sym)
-            log.info("%s: цена снова двигается — продолжаю", sym)
+            log.info("%s: price is moving again — resuming", sym)
             if SMART_ENABLED:
-                await self.send(f"▶️ <b>{sym}</b>: цена снова двигается, продолжаю замеры.")
+                await self.send(f"▶️ <b>{sym}</b>: price is moving again, resuming measurements.")
         return stale
 
     def save_open(self):
@@ -594,14 +594,14 @@ class WhaleBot:
             s = Signal(sym, "wall", d, cur, price, mid, t, mult)
             self.open.append(s)
             if ALERT_WALLS:
-                where = "ниже" if price < mid else "выше"
+                where = "below" if price < mid else "above"
                 await self.send(
-                    f"🧱 <b>{sym}: крупный {s.who} держит заявку</b>\n"
-                    f"Хочет {'купить' if d == 'buy' else 'продать'} на <b>{money(cur)}</b> по {px(price)} "
-                    f"({abs(s.dist):.2f}% {where} текущей цены {px(mid)})\n"
-                    f"В {mult:.0f} раз больше обычной заявки рядом, стоит уже {t - first:.0f} с\n"
-                    f"📝 Проверка: виртуально {'покупаю' if d == 'buy' else 'продаю'} по {px(mid)}, "
-                    f"смотрю результат через {', '.join(map(str, HORIZONS))} мин")
+                    f"🧱 <b>{sym}: a large {s.who} holds an order</b>\n"
+                    f"Wants to {'buy' if d == 'buy' else 'sell'} <b>{money(cur)}</b> at {px(price)} "
+                    f"({abs(s.dist):.2f}% {where} the current price {px(mid)})\n"
+                    f"{mult:.0f}× larger than a typical order nearby, standing for {t - first:.0f} s\n"
+                    f"📝 Test: virtual {'buy' if d == 'buy' else 'sell'} at {px(mid)}, "
+                    f"checking the result after {', '.join(map(str, HORIZONS))} min")
 
     async def update_signals(self, sym, book, mid, t):
         if not SMART_ENABLED:
@@ -619,12 +619,12 @@ class WhaleBot:
                     s.rets[h] = (mid - s.entry) / s.entry * 100 * s.sign
                     if ALERT_INTERIM and h != HORIZONS[-1]:
                         net = s.rets[h] - FEE_PCT
-                        await self.send(f"⏱ <b>{s.sym}: {h} мин</b> после {'заявки' if s.type == 'wall' else 'сделки'} "
+                        await self.send(f"⏱ <b>{s.sym}: {h} min</b> after the {'order' if s.type == 'wall' else 'trade'} "
                                         f"{money(s.usd)} ({s.who}): {s.rets[h]:+.2f}% "
-                                        f"(после комиссии {net:+.2f}% {'✅' if net > 0 else '❌'})")
+                                        f"(after fees {net:+.2f}% {'✅' if net > 0 else '❌'})")
             if getattr(s, "dead", False):
                 self.open.remove(s)
-                log.info("Пропущен замер (бот был выключен) — позиция %s %s выброшена", s.sym, s.type)
+                log.info("Measurement missed (bot was off) — position %s %s discarded", s.sym, s.type)
                 continue
             if len(s.rets) == len(HORIZONS):
                 done.append(s)
@@ -639,35 +639,35 @@ class WhaleBot:
            (s.dir == "sell" and mid >= s.price * (1 - TOUCH_PCT / 100)):
             s.touched = True
         if book.size_usd(s.dir, s.price) < s.usd * GONE_SHARE:
-            s.fate = "съели" if s.touched else "сняли"
+            s.fate = "eaten" if s.touched else "pulled"
         elif s.touched and abs(mid - s.price) / s.price * 100 > TOUCH_PCT * 6:
-            s.fate = "удержала"
+            s.fate = "held"
         if not s.fate:
             return
         s.fate_t = t
         if ALERT_FATE:
-            what = f"заявку {'на покупку' if s.dir == 'buy' else 'на продажу'} {money(s.usd)} по {px(s.price)}"
+            what = f"{'buy' if s.dir == 'buy' else 'sell'} order of {money(s.usd)} at {px(s.price)}"
             text = {
-                "сняли": f"👻 <b>{s.sym}: {what} убрали</b> через {ago(t - s.t0)}\n"
-                         f"Цена до неё даже не дошла → похоже на обманку (спуфинг)",
-                "съели": f"🍽 <b>{s.sym}: {what} исполнили</b> через {ago(t - s.t0)}\n"
-                         f"Цена дошла, и встречные {'продавцы' if s.dir == 'buy' else 'покупатели'} её съели → заявка не удержала",
-                "удержала": f"🛡 <b>{s.sym}: {what} удержала цену</b>\n"
-                            f"Цена дошла до неё и развернулась → крупный игрок защитил уровень",
+                "pulled": f"👻 <b>{s.sym}: {what} pulled</b> after {ago(t - s.t0)}\n"
+                         f"The price never even reached it → looks like a fake (spoofing)",
+                "eaten": f"🍽 <b>{s.sym}: {what} filled</b> after {ago(t - s.t0)}\n"
+                         f"The price arrived and opposing {'sellers' if s.dir == 'buy' else 'buyers'} ate it → the order did not hold",
+                "held": f"🛡 <b>{s.sym}: {what} held the price</b>\n"
+                            f"The price reached it and turned → the large player defended the level",
             }[s.fate]
             await self.send(text)
 
     def result_text(self, s):
         main = s.rets[MAIN_H] if MAIN_H in s.rets else s.rets[HORIZONS[-1]]
         ok = main - FEE_PCT > 0
-        label = "заявке" if s.type == "wall" else ("серии" if s.orders > 1 else "сделке")
-        parts = " · ".join(f"{h} мин: {s.rets[h]:+.2f}%" for h in HORIZONS)
-        fate = f"\nСудьба заявки: {s.fate or 'стояла до конца'}" if s.type == "wall" else ""
-        ser = f" из {s.orders} ордеров" if s.orders > 1 else ""
-        return (f"{'✅' if ok else '❌'} <b>{s.sym}: итог по {label} {money(s.usd)}{ser} ({s.who})</b>\n"
-                f"Виртуальная {'покупка' if s.sign > 0 else 'продажа'} по {px(s.entry)}: {parts}\n"
-                f"За {MAIN_H} мин после комиссии: {main - FEE_PCT:+.2f}% → "
-                f"{'цена пошла за крупным игроком' if ok else 'не заработали бы'}{fate}")
+        label = "order" if s.type == "wall" else ("series" if s.orders > 1 else "trade")
+        parts = " · ".join(f"{h} min: {s.rets[h]:+.2f}%" for h in HORIZONS)
+        fate = f"\nOrder fate: {s.fate or 'stood to the end'}" if s.type == "wall" else ""
+        ser = f" of {s.orders} orders" if s.orders > 1 else ""
+        return (f"{'✅' if ok else '❌'} <b>{s.sym}: result for {label} {money(s.usd)}{ser} ({s.who})</b>\n"
+                f"Virtual {'buy' if s.sign > 0 else 'sell'} at {px(s.entry)}: {parts}\n"
+                f"Over {MAIN_H} min after fees: {main - FEE_PCT:+.2f}% → "
+                f"{'price followed the large player' if ok else 'would not have made money'}{fate}")
 
     def update_baseline(self, sym, mid, t):
         if not SMART_ENABLED:
@@ -699,17 +699,17 @@ class WhaleBot:
         return stats_text()
 
     def status_text(self):
-        L = [f"🔌 Bybit: {'на связи' if self.ws_ok else 'нет связи'} · работаю {ago(self.clock() - self.started)}"]
+        L = [f"🔌 Bybit: {'connected' if self.ws_ok else 'disconnected'} · up for {ago(self.clock() - self.started)}"]
         for sym, b in self.books.items():
             mid = b.mid()
             L.append(f"  {sym}: {px(mid) if mid else '—'}")
         closed = len(read_csv("signals.csv"))
-        L.append(f"Открытых виртуальных позиций: {len(self.open)} · закрыто всего: {closed}")
+        L.append(f"Open virtual positions: {len(self.open)} · closed in total: {closed}")
         fl = sum(self.flickers.values())
         if fl:
-            L.append(f"Отброшено мигающих заявок (стояли < {WALL_MIN_LIFE:.0f} с): {fl}")
+            L.append(f"Flickering orders discarded (stood < {WALL_MIN_LIFE:.0f} s): {fl}")
         if self.open:
-            L.append("\nОткрытые позиции (результат в сторону крупного игрока, до комиссии):")
+            L.append("\nOpen positions (result in the large player's direction, before fees):")
         for s in sorted(self.open, key=lambda x: -x.t0)[:15]:
             L.append("  " + s.line(self.books[s.sym].mid()))
         return "\n".join(L)
@@ -722,7 +722,7 @@ class WhaleBot:
             if n.hour == SUMMARY_HOUR and sent != n.date():
                 sent = n.date()
                 if SMART_ENABLED:
-                    await self.send("☀️ Утренняя сводка\n\n" + self.stats_text())
+                    await self.send("☀️ Morning summary\n\n" + self.stats_text())
                 if self.smc:
                     await self.send(self.smc.stats_text({s: b.mid() for s, b in self.books.items()}))
 
@@ -732,22 +732,22 @@ class WhaleBot:
             try:
                 await self.tick()
             except Exception as e:
-                log.exception("Ошибка анализа: %s", e)
+                log.exception("Analysis error: %s", e)
 
     async def run(self):
         if SMART_ENABLED:
             await self.send(
-            "🐋 <b>Бот запущен: ищем умные деньги</b>\n"
-            "Слежу за: " + ", ".join(SYMBOLS) + "\n"
-            + "\n".join(f"  {s}: заявки от {money(w)} (и в {WALL_MULT:g}+ раз больше соседних), сделки от {money(tr)}"
+            "🐋 <b>Bot started: looking for smart money</b>\n"
+            "Watching: " + ", ".join(SYMBOLS) + "\n"
+            + "\n".join(f"  {s}: orders from {money(w)} (and {WALL_MULT:g}+× larger than neighbours), trades from {money(tr)}"
                         for s, (w, tr) in SYMBOLS.items())
-            + f"\nКаждый сигнал проверяю виртуальной позицией через {', '.join(map(str, HORIZONS))} мин.\n"
-              "/stats — итоги эксперимента, /status — что сейчас происходит")
+            + f"\nEach signal is tested with a virtual position after {', '.join(map(str, HORIZONS))} min.\n"
+              "/stats — experiment results, /status — what is happening now")
         else:
-            log.info("Эксперимент с умными деньгами выключен (SMART_MONEY_ENABLED=0)")
+            log.info("Smart money experiment is off (SMART_MONEY_ENABLED=0)")
         tasks = [self.ws_loop(), self.analysis_loop(), self.tg_commands(), self.daily_summary()]
         if self.smc:
-            await self.send(f"📐 SMC на бумажном счёте: депозит ${smc_live.DEPOSIT:,.0f}, риск {smc_live.RISK_PCT:g}% на сделку · /smc")
+            await self.send(f"📐 SMC on a paper account: deposit ${smc_live.DEPOSIT:,.0f}, risk {smc_live.RISK_PCT:g}% per trade · /smc")
             tasks.append(self.smc_loop())
         await asyncio.gather(*tasks)
 
@@ -757,28 +757,28 @@ class WhaleBot:
                 await self.smc.warmup()
                 break
             except Exception as e:
-                log.warning("SMC: разогрев не удался: %s — повтор через минуту", e)
+                log.warning("SMC: warm-up failed: %s — retrying in a minute", e)
                 await asyncio.sleep(60)
         await self.smc.hourly_loop()
 
 
-HELP = ("🐋 Эксперимент: можно ли отследить умные деньги по крупному объёму.\n\n"
-        "🧱 заявка — кто-то выставил крупный лимитный ордер\n"
-        "💥 сделка — кто-то крупно купил/продал по рынку\n"
-        "👻 убрали · 🍽 съели · 🛡 удержала — что стало с заявкой\n"
-        "✅/❌ итог — заработали бы, если пойти за крупным игроком\n\n"
-        "/stats — итоги и вердикт · /status — текущее состояние · /smc — бумажный счёт SMC")
+HELP = ("🐋 Experiment: can smart money be tracked through large volume?\n\n"
+        "🧱 order — someone placed a large limit order\n"
+        "💥 trade — someone bought/sold big at market\n"
+        "👻 pulled · 🍽 eaten · 🛡 held — what happened to the order\n"
+        "✅/❌ result — would following the large player have paid\n\n"
+        "/stats — results and verdict · /status — current state · /smc — SMC paper account")
 
 
 async def main():
     if not ENV_FOUND:
-        log.warning("Файл .env не найден рядом с bot.py — работаю на настройках по умолчанию")
+        log.warning("No .env file next to bot.py — running with default settings")
     if DRY_RUN:
-        log.warning("Режим DRY_RUN=1 — сообщения идут в терминал, НЕ в Telegram")
+        log.warning("DRY_RUN=1 mode — messages go to the terminal, NOT to Telegram")
     elif not TG_TOKEN or not TG_CHAT_ID:
-        log.warning("Нет TG_TOKEN/TG_CHAT_ID — сообщения идут в терминал, НЕ в Telegram")
+        log.warning("No TG_TOKEN/TG_CHAT_ID — messages go to the terminal, NOT to Telegram")
     else:
-        log.info("Telegram: отправляю в чат %s", TG_CHAT_ID)
+        log.info("Telegram: sending to chat %s", TG_CHAT_ID)
     async with aiohttp.ClientSession() as s:
         await WhaleBot(s).run()
 

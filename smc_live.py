@@ -38,8 +38,8 @@ CATEGORY = E("CATEGORY", "linear")
 KLINE_URL = "https://api.bybit.com/v5/market/kline"
 STATE = "smc_state.json"
 TRADES = "smc_trades.csv"
-FIELDS = ["открыта", "закрыта", "монета", "сигнал", "сторона", "вход", "стоп", "цель", "кол-во", "объём $",
-          "выход", "причина", "комиссия $", "результат $", "результат R", "счёт после $"]
+FIELDS = ["opened", "closed", "coin", "signal", "side", "entry", "stop", "target", "qty", "size $",
+          "exit", "reason", "fee $", "pnl $", "pnl R", "equity after $"]
 log = logging.getLogger("whale")
 
 
@@ -134,7 +134,7 @@ class SMCEngine:
                 self.last_seen = d.get("last_seen", self.last_seen)
                 self.positions = {k: v for k, v in d.get("positions", {}).items() if k in self.symbols}
             except Exception as e:
-                log.warning("SMC: не прочитал состояние: %s", e)
+                log.warning("SMC: could not read state: %s", e)
 
     def save(self):
         tmp = self._path(STATE + ".tmp")
@@ -174,7 +174,7 @@ class SMCEngine:
             try:
                 rows = await self.klines(sym, 60, 200)
             except Exception as e:
-                log.warning("SMC %s: история не загрузилась (%s)", sym, e)
+                log.warning("SMC %s: history did not load (%s)", sym, e)
                 continue
             now = time.time()
             st = self.st[sym]
@@ -193,7 +193,7 @@ class SMCEngine:
                         break
         await self.replay_gap()
         self.ready = True
-        log.info("SMC: структура восстановлена по %s, счёт $%.2f, открытых позиций %s",
+        log.info("SMC: structure restored for %s, equity $%.2f, open positions %s",
                  ", ".join(self.symbols), self.equity, len(self.positions))
 
     async def replay_gap(self):
@@ -205,7 +205,7 @@ class SMCEngine:
             try:
                 rows = await self.klines(sym, 1, 1000, start=self.last_seen, end=time.time())
             except Exception as e:
-                log.warning("SMC %s: не смог разобрать пропуск: %s", sym, e)
+                log.warning("SMC %s: could not replay the gap: %s", sym, e)
                 continue
             for t, o, hi, lo, c in rows:
                 pos = self.positions.get(sym)
@@ -213,11 +213,11 @@ class SMCEngine:
                     break
                 d = pos["dir"]
                 if (lo <= pos["sl"]) if d > 0 else (hi >= pos["sl"]):
-                    await self.close(sym, pos["sl"], "безубыток" if pos["sl"] == pos["entry"] else "стоп", t, note="пока бот спал")
+                    await self.close(sym, pos["sl"], "breakeven" if pos["sl"] == pos["entry"] else "stop", t, note="while the bot was asleep")
                 elif (hi >= pos["target"]) if d > 0 else (lo <= pos["target"]):
-                    await self.close(sym, pos["target"], "цель", t, note="пока бот спал")
+                    await self.close(sym, pos["target"], "target", t, note="while the bot was asleep")
                 elif t - pos["t_open"] >= MAXHOLD * 3600:
-                    await self.close(sym, c, "время", t, note="пока бот спал")
+                    await self.close(sym, c, "time", t, note="while the bot was asleep")
                 elif (hi >= pos["be"]) if d > 0 else (lo <= pos["be"]):
                     pos["sl"] = pos["entry"]
 
@@ -232,7 +232,7 @@ class SMCEngine:
                 try:
                     rows = await self.klines(sym, 60, 3)
                 except Exception as e:
-                    log.warning("SMC %s: свечи: %s", sym, e)
+                    log.warning("SMC %s: candles: %s", sym, e)
                     continue
                 for b in rows:
                     if b[0] + 3600 <= now and (not st.bars or b[0] > st.bars[-1][0]):
@@ -247,9 +247,9 @@ class SMCEngine:
         risk = abs(s["level"] - s["stop"])
         target = s["level"] + d * TARGET * risk
         await self.bot.send(
-            f"📐 <b>{sym}: {s['kind']} {'вверх' if d > 0 else 'вниз'}</b> ({'продолжение тренда' if s['kind'] == 'BOS' else 'разворот'})\n"
-            f"Пробит уровень {px(s['level'])}. Жду ретест {RETEST} ч для {'покупки' if d > 0 else 'продажи'}\n"
-            f"План: стоп {px(s['stop'])} · цель {px(target)} ({TARGET:g}R)")
+            f"📐 <b>{sym}: {s['kind']} {'up' if d > 0 else 'down'}</b> ({'trend continuation' if s['kind'] == 'BOS' else 'reversal'})\n"
+            f"Level {px(s['level'])} broken. Waiting {RETEST} h for a retest to {'buy' if d > 0 else 'sell'}\n"
+            f"Plan: stop {px(s['stop'])} · target {px(target)} ({TARGET:g}R)")
 
     async def on_price(self, sym, price, t):
         if not ENABLED or not self.ready or sym not in self.st:
@@ -261,15 +261,15 @@ class SMCEngine:
                 self.st[sym].pending = None
             d = pos["dir"]
             if (price <= pos["sl"]) if d > 0 else (price >= pos["sl"]):
-                await self.close(sym, price, "безубыток" if pos["sl"] == pos["entry"] else "стоп", t)
+                await self.close(sym, price, "breakeven" if pos["sl"] == pos["entry"] else "stop", t)
             elif (price >= pos["target"]) if d > 0 else (price <= pos["target"]):
-                await self.close(sym, pos["target"], "цель", t)
+                await self.close(sym, pos["target"], "target", t)
             elif t - pos["t_open"] >= MAXHOLD * 3600:
-                await self.close(sym, price, "время", t)
+                await self.close(sym, price, "time", t)
             elif not pos["be_done"] and ((price >= pos["be"]) if d > 0 else (price <= pos["be"])):
                 pos["sl"], pos["be_done"] = pos["entry"], True
                 if ALERTS:
-                    await self.bot.send(f"🔒 {sym}: +1R, стоп перенесён в безубыток ({px(pos['entry'])})")
+                    await self.bot.send(f"🔒 {sym}: +1R, stop moved to breakeven ({px(pos['entry'])})")
             return
         p = self.st[sym].pending
         if not p:
@@ -295,61 +295,61 @@ class SMCEngine:
         self.save()
         if ALERTS:
             await self.bot.send(
-                f"🟢 <b>{sym}: вход в {'ЛОНГ' if d > 0 else 'ШОРТ'}</b> по {px(entry)} ({p['kind']}, ретест)\n"
-                f"Объём ${qty * entry:,.0f} · риск ${qty * risk_px:,.2f} ({RISK_PCT:g}% счёта)\n"
-                f"Стоп {px(stop)} · цель {px(pos['target'])}")
+                f"🟢 <b>{sym}: {'LONG' if d > 0 else 'SHORT'} entry</b> at {px(entry)} ({p['kind']}, retest)\n"
+                f"Size ${qty * entry:,.0f} · risk ${qty * risk_px:,.2f} ({RISK_PCT:g}% of equity)\n"
+                f"Stop {px(stop)} · target {px(pos['target'])}")
 
     async def close(self, sym, price, why, t, note=""):
         pos = self.positions.pop(sym)
         d, qty = pos["dir"], pos["qty"]
-        fee_out = qty * price * (MAKER if why == "цель" else TAKER)
+        fee_out = qty * price * (MAKER if why == "target" else TAKER)
         fees = pos["fee_in"] + fee_out
         pnl = qty * (price - pos["entry"]) * d - fees
         r = pnl / pos["risk_usd"] if pos["risk_usd"] else 0
         self.equity += pnl
-        self._journal({"открыта": stamp(pos["t_open"]), "закрыта": stamp(t), "монета": sym, "сигнал": pos["kind"],
-                       "сторона": "лонг" if d > 0 else "шорт", "вход": pos["entry"], "стоп": pos["stop"],
-                       "цель": round(pos["target"], 6), "кол-во": round(qty, 6), "объём $": round(qty * pos["entry"], 2),
-                       "выход": round(price, 6), "причина": why + (f" ({note})" if note else ""),
-                       "комиссия $": round(fees, 2), "результат $": round(pnl, 2), "результат R": round(r, 2),
-                       "счёт после $": round(self.equity, 2)})
+        self._journal({"opened": stamp(pos["t_open"]), "closed": stamp(t), "coin": sym, "signal": pos["kind"],
+                       "side": "long" if d > 0 else "short", "entry": pos["entry"], "stop": pos["stop"],
+                       "target": round(pos["target"], 6), "qty": round(qty, 6), "size $": round(qty * pos["entry"], 2),
+                       "exit": round(price, 6), "reason": why + (f" ({note})" if note else ""),
+                       "fee $": round(fees, 2), "pnl $": round(pnl, 2), "pnl R": round(r, 2),
+                       "equity after $": round(self.equity, 2)})
         self.save()
         if ALERTS:
             icon = "✅" if pnl > 0 else ("➖" if abs(r) < 0.1 else "❌")
             await self.bot.send(
-                f"{icon} <b>{sym}: выход ({why})</b>{' — ' + note if note else ''}\n"
-                f"{'Лонг' if d > 0 else 'Шорт'} {px(pos['entry'])} → {px(price)} · {pnl:+,.2f}$ ({r:+.2f}R), комиссия ${fees:.2f}\n"
-                f"Счёт: ${self.equity:,.2f} ({(self.equity / DEPOSIT - 1) * 100:+.2f}% с начала)")
+                f"{icon} <b>{sym}: exit ({why})</b>{' — ' + note if note else ''}\n"
+                f"{'Long' if d > 0 else 'Short'} {px(pos['entry'])} → {px(price)} · {pnl:+,.2f}$ ({r:+.2f}R), fee ${fees:.2f}\n"
+                f"Equity: ${self.equity:,.2f} ({(self.equity / DEPOSIT - 1) * 100:+.2f}% since start)")
 
     # ---------- report ----------
     def stats_text(self, prices=None):
         tr = self.trades()
-        L = [f"📐 <b>SMC на бумажном счёте</b> (1 ч, BOS/CHoCH, ретест, цель {TARGET:g}R)",
-             f"Счёт: ${self.equity:,.2f} из ${DEPOSIT:,.0f} ({(self.equity / DEPOSIT - 1) * 100:+.2f}%) · "
-             f"с {stamp(self.started)}"]
+        L = [f"📐 <b>SMC on a paper account</b> (1h, BOS/CHoCH, retest, {TARGET:g}R target)",
+             f"Equity: ${self.equity:,.2f} of ${DEPOSIT:,.0f} ({(self.equity / DEPOSIT - 1) * 100:+.2f}%) · "
+             f"since {stamp(self.started)}"]
         if tr:
-            pnl = [float(x["результат $"]) for x in tr]
-            rr = [float(x["результат R"]) for x in tr]
+            pnl = [float(x["pnl $"]) for x in tr]
+            rr = [float(x["pnl R"]) for x in tr]
             wins = sum(x > 0 for x in pnl)
-            L.append(f"Сделок: {len(tr)} · в плюсе {wins} ({wins / len(tr) * 100:.0f}%) · в среднем {sum(rr) / len(rr):+.2f}R")
+            L.append(f"Trades: {len(tr)} · positive {wins} ({wins / len(tr) * 100:.0f}%) · mean {sum(rr) / len(rr):+.2f}R")
             for kind in ("BOS", "CHoCH"):
-                k = [float(x["результат R"]) for x in tr if x["сигнал"] == kind]
+                k = [float(x["pnl R"]) for x in tr if x["signal"] == kind]
                 if k:
-                    L.append(f"  {kind}: {len(k)} сделок, в среднем {sum(k) / len(k):+.2f}R")
+                    L.append(f"  {kind}: {len(k)} trades, mean {sum(k) / len(k):+.2f}R")
         else:
-            L.append("Закрытых сделок пока нет.")
-        L.append("Ожидание по истории за год: ~29% в плюсе, около 0R в среднем (как у случайного входа)")
+            L.append("No closed trades yet.")
+        L.append("Expectation from one year of history: ~29% positive, about 0R on average (like a random entry)")
         if self.positions:
-            L.append("\nОткрытые позиции:")
+            L.append("\nOpen positions:")
             for sym, p in self.positions.items():
                 now = (prices or {}).get(sym)
-                cur = f", сейчас {(now - p['entry']) * p['dir'] / abs(p['entry'] - p['stop']):+.2f}R" if now else ""
-                L.append(f"  {sym} {'лонг' if p['dir'] > 0 else 'шорт'} {px(p['entry'])} · стоп {px(p['sl'])} · "
-                         f"цель {px(p['target'])}{cur}")
+                cur = f", now {(now - p['entry']) * p['dir'] / abs(p['entry'] - p['stop']):+.2f}R" if now else ""
+                L.append(f"  {sym} {'long' if p['dir'] > 0 else 'short'} {px(p['entry'])} · stop {px(p['sl'])} · "
+                         f"target {px(p['target'])}{cur}")
         waiting = [f"{s} ({p['kind']} {'↑' if p['dir'] > 0 else '↓'} {px(p['level'])})"
                    for s, st in self.st.items() if (p := st.pending) and s not in self.positions]
         if waiting:
-            L.append("Ждут ретеста: " + ", ".join(waiting))
+            L.append("Waiting for a retest: " + ", ".join(waiting))
         if len(tr) < 50:
-            L.append(f"\n⚠️ {len(tr)} сделок — это ещё случайность. Выводы — от 100+ сделок (недели, не дни).")
+            L.append(f"\n⚠️ {len(tr)} trades is still chance. Conclusions need 100+ trades (weeks, not days).")
         return "\n".join(L)

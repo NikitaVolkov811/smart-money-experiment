@@ -28,14 +28,14 @@ from datetime import datetime, timedelta, timezone
 KST = timezone(timedelta(hours=9))
 ap = argparse.ArgumentParser()
 ap.add_argument("--symbol", default="BTCUSDT")
-ap.add_argument("--start", default="2026-12-04 00:00", help="Сеул")
-ap.add_argument("--end", default="2026-12-05 12:00", help="Сеул")
-ap.add_argument("--band", type=float, default=0.1, help="зона у вершины/дна, %% от цены")
-ap.add_argument("--before", type=int, default=60, help="сколько минут до экстремума считать объём")
-ap.add_argument("--swing", type=int, default=90, help="экстремум = не обновлялся ± столько минут")
+ap.add_argument("--start", default="2026-12-04 00:00", help="Seoul")
+ap.add_argument("--end", default="2026-12-05 12:00", help="Seoul")
+ap.add_argument("--band", type=float, default=0.1, help="zone around the top/bottom, %% of price")
+ap.add_argument("--before", type=int, default=60, help="how many minutes before the extreme to count volume")
+ap.add_argument("--swing", type=int, default=90, help="extreme = not exceeded for ± this many minutes")
 ap.add_argument("--cache", default="history")
 ap.add_argument("--source", default="bybit", choices=["bybit", "binance", "binance-spot"],
-                help="bybit — перпетуал Bybit; binance — фьючерсы Binance USDT-M; binance-spot — спот Binance")
+                help="bybit — Bybit perpetual; binance — Binance USDT-M futures; binance-spot — Binance spot")
 a = ap.parse_args()
 
 t_start = datetime.strptime(a.start, "%Y-%m-%d %H:%M").replace(tzinfo=KST)
@@ -59,7 +59,7 @@ SOURCES = {
 
 
 def download(url, path):
-    print(f"  качаю {url}")
+    print(f"  downloading {url}")
     try:
         req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0"})
         with urllib.request.urlopen(req, timeout=600) as r, open(path + ".part", "wb") as f:
@@ -68,7 +68,7 @@ def download(url, path):
         os.replace(path + ".part", path)
         return True
     except Exception as e:
-        print(f"  ! не скачалось ({e}) — возможно, файл за этот день ещё не выложен")
+        print(f"  ! download failed ({e}) — the file for that day may not be published yet")
         return False
 
 
@@ -99,7 +99,7 @@ def load_day(day):
 
 days = sorted({(t_start - timedelta(hours=2) + timedelta(days=i)).astimezone(timezone.utc).strftime("%Y-%m-%d")
                for i in range((t_load_end - t_start).days + 2)})
-print(f"{a.symbol} [{a.source}]: {a.start} — {a.end} (Сеул), дни UTC: {', '.join(days)}")
+print(f"{a.symbol} [{a.source}]: {a.start} — {a.end} (Seoul), UTC days: {', '.join(days)}")
 
 # 1-minute bars + volume by price level within the minute
 bars = {}                                  # minute_ts -> [o,h,l,c,buy_usd,sell_usd]
@@ -125,8 +125,8 @@ for day in days:
         levels[m][int(p // bucket_w)][k - 4] += usd
         n += 1
 if not bars:
-    raise SystemExit("Нет данных за этот период.")
-print(f"  сделок: {n:,}, минут: {len(bars):,}")
+    raise SystemExit("No data for this period.")
+print(f"  trades: {n:,}, minutes: {len(bars):,}")
 
 mins = sorted(bars)
 idx = {m: i for i, m in enumerate(mins)}
@@ -189,7 +189,7 @@ for kind, m, price in swings():
                  **{f"ok_{h}h": after[h] * sign for h in after}})
 
 if not rows:
-    raise SystemExit("Экстремумов не найдено — увеличь период или уменьши --swing.")
+    raise SystemExit("No extremes found — extend the period or lower --swing.")
 med = statistics.median(r["vol"] for r in rows) or 1
 for r in rows:
     r["x"] = r["vol"] / med
@@ -216,70 +216,70 @@ dn, up = biggest_move("down"), biggest_move("up")
 
 # ---------- report ----------
 L_ = []
-L_.append(f"\n=== {a.symbol}: экстремумы и поглощённый объём ===")
-L_.append(f"Объём = встречные рыночные сделки в зоне ±{a.band}% у экстремума за {a.before} мин до него.")
-L_.append(f"Для вершины — покупки (кто-то в них продавал), для дна — продажи (кто-то в них покупал).")
-L_.append(f"Обычный экстремум: ${med/1e6:.1f} млн. «×» — во сколько раз больше обычного.\n")
-L_.append(f"{'время (Сеул)':<13}{'тип':<8}{'цена':>11}{'объём':>12}{'×':>6}{'через 1ч':>10}{'4ч':>8}{'12ч':>8}")
+L_.append(f"\n=== {a.symbol}: extremes and absorbed volume ===")
+L_.append(f"Volume = opposing market trades within ±{a.band}% of the extreme over {a.before} min before it.")
+L_.append(f"For a top — buys (someone was selling into them), for a bottom — sells (someone was buying into them).")
+L_.append(f"Typical extreme: ${med/1e6:.1f}M. \"×\" — how many times larger than typical.\n")
+L_.append(f"{'time (Seoul)':<13}{'type':<8}{'price':>11}{'volume':>12}{'×':>6}{'after 1h':>10}{'4h':>8}{'12h':>8}")
 for r in sorted(rows, key=lambda r: r["t"]):
-    L_.append(f"{kst(r['t']):<13}{'вершина' if r['kind'] == 'high' else 'дно':<8}{r['price']:>11,.1f}"
+    L_.append(f"{kst(r['t']):<13}{'top' if r['kind'] == 'high' else 'bottom':<8}{r['price']:>11,.1f}"
               f"{'$' + format(r['vol']/1e6, '.1f') + 'M':>12}{r['x']:>6.1f}"
               f"{r['move_1h']:>+9.2f}%{r['move_4h']:>+7.2f}%{r['move_12h']:>+7.2f}%")
 
 if dn[1]:
-    L_.append(f"\n📉 Крупнейшее падение: {dn[0]:+.2f}% с {kst(dn[1])} ({price_at(dn[1]):,.0f}) до {kst(dn[2])} ({price_at(dn[2]):,.0f})")
+    L_.append(f"\n📉 Largest drop: {dn[0]:+.2f}% from {kst(dn[1])} ({price_at(dn[1]):,.0f}) to {kst(dn[2])} ({price_at(dn[2]):,.0f})")
     pre = [r for r in rows if r["kind"] == "high" and dn[1] - 6 * 3600 <= r["t"] <= dn[1] + 15 * 60]
     if pre:
         top = max(pre, key=lambda r: r["vol"])
-        L_.append(f"   Вершина перед ним с наибольшим поглощением: {kst(top['t'])}, {top['price']:,.1f}, "
-                  f"${top['vol']/1e6:.1f}M — в {top['x']:.1f} раз больше обычного")
+        L_.append(f"   The top before it with the largest absorption: {kst(top['t'])}, {top['price']:,.1f}, "
+                  f"${top['vol']/1e6:.1f}M — {top['x']:.1f}× typical")
     else:
-        L_.append("   Отдельной вершины за 6 ч до падения не найдено.")
+        L_.append("   No separate top found within 6 h before the drop.")
 if up[1]:
-    L_.append(f"📈 Крупнейший рост: {up[0]:+.2f}% с {kst(up[1])} ({price_at(up[1]):,.0f}) до {kst(up[2])} ({price_at(up[2]):,.0f})")
+    L_.append(f"📈 Largest rise: {up[0]:+.2f}% from {kst(up[1])} ({price_at(up[1]):,.0f}) to {kst(up[2])} ({price_at(up[2]):,.0f})")
 
 # test of the hypothesis itself: extremes with large absorption vs ordinary ones
 big = [r for r in rows if r["x"] >= 2]
 normal = [r for r in rows if r["x"] < 2]
-L_.append("\n=== Проверка гипотезы ===")
-L_.append("Если «умный кошелёк» есть, после экстремумов с БОЛЬШИМ поглощением цена чаще и сильнее")
-L_.append("уходит в обратную сторону (с вершины вниз, со дна вверх), чем после обычных.\n")
-for name, grp in (("Большое поглощение (×2 и больше)", big), ("Обычные экстремумы", normal)):
+L_.append("\n=== Hypothesis check ===")
+L_.append("If a \"smart wallet\" exists, after extremes with LARGE absorption the price more often and more strongly")
+L_.append("moves the other way (down from a top, up from a bottom) than after ordinary ones.\n")
+for name, grp in (("Large absorption (×2 and more)", big), ("Ordinary extremes", normal)):
     if not grp:
-        L_.append(f"{name}: нет"); continue
+        L_.append(f"{name}: none"); continue
     parts = []
     for h in (1, 4, 12):
         v = [r[f"ok_{h}h"] for r in grp]
-        parts.append(f"{h}ч: {statistics.mean(v):+.2f}% (угадал {sum(x > 0 for x in v)}/{len(v)})")
+        parts.append(f"{h}h: {statistics.mean(v):+.2f}% (hit {sum(x > 0 for x in v)}/{len(v)})")
     L_.append(f"{name}, n={len(grp)}:\n   " + " · ".join(parts))
-L_.append("\n⚠️ Экстремумов за полтора дня немного — это иллюстрация на одном эпизоде, а не статистика.")
-L_.append("   Вершина по определению — место разворота, поэтому «угадал» у всех вершин будет высоким;")
-L_.append("   смотреть нужно на РАЗНИЦУ между большим поглощением и обычными экстремумами.")
+L_.append("\n⚠️ There are few extremes in a day and a half — this illustrates one episode, it is not statistics.")
+L_.append("   A top is by definition a reversal point, so \"hit\" will be high for all tops;")
+L_.append("   look at the DIFFERENCE between large absorption and ordinary extremes.")
 text = "\n".join(L_)
 print(text)
 
 # ---------- chart ----------
 iso = lambda ts: datetime.fromtimestamp(ts, KST).strftime("%Y-%m-%dT%H:%M:%S")
 vis = [m for m in mins if t_start.timestamp() - 3600 <= m <= t_load_end.timestamp()]
-traces = [{"x": [iso(m) for m in vis], "y": [bars[m][3] for m in vis], "name": "цена", "line": {"width": 1, "color": "#888"}}]
-for kind, color, name in (("high", "red", "вершина: скрытый продавец?"), ("low", "green", "дно: скрытый покупатель?")):
+traces = [{"x": [iso(m) for m in vis], "y": [bars[m][3] for m in vis], "name": "price", "line": {"width": 1, "color": "#888"}}]
+for kind, color, name in (("high", "red", "top: hidden seller?"), ("low", "green", "bottom: hidden buyer?")):
     g = [r for r in rows if r["kind"] == kind]
     traces.append({"x": [iso(r["t"]) for r in g], "y": [r["price"] for r in g], "mode": "markers", "name": name,
                    "marker": {"color": color, "size": [min(45, 6 + r["x"] * 5) for r in g], "opacity": 0.6},
                    "text": [f"${r['vol']/1e6:.1f}M · ×{r['x']:.1f}" for r in g], "hoverinfo": "text+y"})
 flow_buy = [bars[m][4] / 1e6 for m in vis]
 flow_sell = [-bars[m][5] / 1e6 for m in vis]
-traces.append({"x": [iso(m) for m in vis], "y": flow_buy, "type": "bar", "name": "покупки по рынку $M", "yaxis": "y2", "marker": {"color": "green"}})
-traces.append({"x": [iso(m) for m in vis], "y": flow_sell, "type": "bar", "name": "продажи по рынку $M", "yaxis": "y2", "marker": {"color": "red"}})
-layout = {"title": f"{a.symbol} [{a.source}]: где прятался крупный игрок? (размер кружка = поглощённый объём)",
+traces.append({"x": [iso(m) for m in vis], "y": flow_buy, "type": "bar", "name": "market buys $M", "yaxis": "y2", "marker": {"color": "green"}})
+traces.append({"x": [iso(m) for m in vis], "y": flow_sell, "type": "bar", "name": "market sells $M", "yaxis": "y2", "marker": {"color": "red"}})
+layout = {"title": f"{a.symbol} [{a.source}]: where was the large player hiding? (circle size = absorbed volume)",
           "height": 750, "hovermode": "closest", "barmode": "relative", "legend": {"orientation": "h"},
-          "yaxis": {"domain": [0.35, 1]}, "yaxis2": {"domain": [0, 0.28], "title": "$M/мин"},
+          "yaxis": {"domain": [0.35, 1]}, "yaxis2": {"domain": [0, 0.28], "title": "$M/min"},
           "shapes": [{"type": "rect", "xref": "x", "yref": "paper", "x0": iso(t_end.timestamp()), "x1": iso(t_load_end.timestamp()),
                       "y0": 0, "y1": 1, "fillcolor": "#eee", "opacity": 0.4, "line": {"width": 0}}]}
-html = f"""<!DOCTYPE html><html><head><meta charset="utf-8"><title>{a.symbol} поглощение</title>
+html = f"""<!DOCTYPE html><html><head><meta charset="utf-8"><title>{a.symbol} absorption</title>
 <script src="https://cdn.plot.ly/plotly-2.35.2.min.js"></script></head><body style="font-family:sans-serif;margin:20px">
 <div id="c"></div><pre style="background:#f5f5f5;padding:12px;white-space:pre-wrap">{text}</pre>
 <script>Plotly.newPlot('c',{json.dumps(traces)},{json.dumps(layout)},{{responsive:true}});</script></body></html>"""
 out = f"absorb_{a.source}_{a.symbol}.html"
 open(out, "w", encoding="utf-8").write(html)
-print(f"\nГрафик: {out} (серая зона — 12 ч после конца периода, только чтобы видеть, что было дальше)")
+print(f"\nChart: {out} (grey zone — 12 h after the end of the period, only to show what happened next)")

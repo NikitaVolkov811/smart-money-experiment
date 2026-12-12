@@ -34,7 +34,7 @@ KST = timezone(timedelta(hours=9))
 ap = argparse.ArgumentParser()
 ap.add_argument("--symbols", default="BTCUSDT,ETHUSDT,SOLUSDT")
 ap.add_argument("--days", type=int, default=365)
-ap.add_argument("--end", default="", help="последний день UTC, ГГГГ-ММ-ДД (по умолчанию — позавчера)")
+ap.add_argument("--end", default="", help="last UTC day, YYYY-MM-DD (default: the day before yesterday)")
 ap.add_argument("--swing", type=int, default=3)
 ap.add_argument("--retest", type=int, default=24)
 ap.add_argument("--target", type=float, default=2.0)
@@ -100,9 +100,9 @@ def simulate(bars, i0, direction, entry, stop, fee=a.fee, mid_bar=True):
         first = j == i0 and mid_bar
         tp_hit = (hi >= target if direction > 0 else lo <= target) and not first
         if lo_hit:
-            exit_p, why = sl, ("безубыток" if sl == entry else "стоп")
+            exit_p, why = sl, ("breakeven" if sl == entry else "stop")
         elif tp_hit:
-            exit_p, why = target, "цель"
+            exit_p, why = target, "target"
         else:
             if (hi >= be_trigger if direction > 0 else lo <= be_trigger) and not first:
                 sl = entry
@@ -112,7 +112,7 @@ def simulate(bars, i0, direction, entry, stop, fee=a.fee, mid_bar=True):
     j = min(len(bars) - 1, i0 + a.maxhold)
     exit_p = bars[j][4]
     pct = (exit_p - entry) / entry * 100 * direction - fee
-    return pct, pct / (risk / entry * 100), j, "время"      # R is after fees (since 08.12)
+    return pct, pct / (risk / entry * 100), j, "time"      # R is after fees (since 08.12)
 
 
 # ---------- signal search ----------
@@ -123,7 +123,7 @@ def new_setup(sym, bars, i, d, level, stop, kind):
     """Break found at the close of hour i. Also computes what would happen with an entry RIGHT on the break."""
     c = bars[i][4]
     j24 = min(len(bars) - 1, i + 24)
-    st = {"sym": sym, "t": bars[i][0], "kind": kind, "dir": d, "status": "ждёт",
+    st = {"sym": sym, "t": bars[i][0], "kind": kind, "dir": d, "status": "waiting",
           "move24": (bars[j24][4] - c) / c * 100 * d}
     if i + 1 < len(bars) and (c - stop) * d > 0:
         pct, r, _, _ = simulate(bars, i + 1, d, c, stop, mid_bar=False)
@@ -232,7 +232,7 @@ def backtest(sym, bars, htf=None, cancel_r=None):
         if pending and i > pending["i"]:
             d, lvl = pending["dir"], pending["level"]
             if i - pending["i"] > a.retest or (c < pending["stop"] if d > 0 else c > pending["stop"]):
-                pending["setup"]["status"] = "без ретеста" if i - pending["i"] > a.retest else "сломан до ретеста"
+                pending["setup"]["status"] = "no retest" if i - pending["i"] > a.retest else "broken before retest"
                 pending = None                      # no retest in time, or the setup broke
             elif (lo <= lvl * (1 - 0.0005)) if d > 0 else (hi >= lvl * (1 + 0.0005)):
                 if i > busy_until:
@@ -241,14 +241,14 @@ def backtest(sym, bars, htf=None, cancel_r=None):
                                    "stop": pending["stop"], "risk_pct": abs(lvl - pending["stop"]) / lvl * 100,
                                    "pct": pct, "r": r, "why": why, "hold": j - i})
                     busy_until = j
-                    pending["setup"]["status"] = "ретест"
+                    pending["setup"]["status"] = "retest"
                 else:
-                    pending["setup"]["status"] = "ретест (пропущен: уже в сделке)"
+                    pending["setup"]["status"] = "retest (skipped: already in a trade)"
                 pending = None
             else:
                 track_mfe(pending, hi, lo)
                 if cancel_r is not None and pending["mfe"] >= cancel_r:
-                    pending["setup"]["status"] = "устарел"
+                    pending["setup"]["status"] = "stale"
                     pending = None
         # 3) break on the hourly close
         if last_high and not high_broken and c > last_high[1]:
@@ -259,13 +259,13 @@ def backtest(sym, bars, htf=None, cancel_r=None):
             risk = (last_high[1] - stop) / last_high[1] * 100
             if 0.2 <= risk <= 5 and (htf is None or htf(t + 3600) == 1):
                 if pending:
-                    pending["setup"]["status"] = "заменён новым пробоем"
+                    pending["setup"]["status"] = "replaced by a new break"
                 pending = {"i": i, "dir": 1, "level": last_high[1], "stop": stop, "kind": kind,
                            "setup": new_setup(sym, bars, i, 1, last_high[1], stop, kind),
                            "feat": features(bars, i, 1, last_high[0], lows_hist)}
                 track_mfe(pending, hi, lo)
                 if cancel_r is not None and pending["mfe"] >= cancel_r:
-                    pending["setup"]["status"] = "устарел"; pending = None
+                    pending["setup"]["status"] = "stale"; pending = None
         elif last_low and not low_broken and c < last_low[1]:
             low_broken = True
             kind = "BOS" if trend <= 0 else "CHoCH"
@@ -274,13 +274,13 @@ def backtest(sym, bars, htf=None, cancel_r=None):
             risk = (stop - last_low[1]) / last_low[1] * 100
             if 0.2 <= risk <= 5 and (htf is None or htf(t + 3600) == -1):
                 if pending:
-                    pending["setup"]["status"] = "заменён новым пробоем"
+                    pending["setup"]["status"] = "replaced by a new break"
                 pending = {"i": i, "dir": -1, "level": last_low[1], "stop": stop, "kind": kind,
                            "setup": new_setup(sym, bars, i, -1, last_low[1], stop, kind),
                            "feat": features(bars, i, -1, last_low[0], highs_hist)}
                 track_mfe(pending, hi, lo)
                 if cancel_r is not None and pending["mfe"] >= cancel_r:
-                    pending["setup"]["status"] = "устарел"; pending = None
+                    pending["setup"]["status"] = "stale"; pending = None
     return trades
 
 
@@ -303,7 +303,7 @@ def control(sym, bars, risks, n, htf=None):
 
 def summarize(name, g):
     if not g:
-        return f"{name}: нет сделок"
+        return f"{name}: no trades"
     p = [x["pct"] for x in g]
     n, m = len(p), statistics.mean(p)
     marg = 1.96 * statistics.stdev(p) / math.sqrt(n) if n > 1 else float("inf")
@@ -312,21 +312,21 @@ def summarize(name, g):
     for x in p:
         cum += x; peak = max(peak, cum); dd = min(dd, cum - peak)
     rtxt = f" · {statistics.mean(x['r'] for x in g):+.2f}R" if all("r" in x for x in g) else ""
-    verdict = "✅ плюс сверх погрешности" if m - marg > 0 else ("❌ минус сверх погрешности" if m + marg < 0 else "≈ не отличить от нуля")
-    return (f"{name}: {n} сделок · в плюсе {win:.0f}% · в среднем {m:+.3f}% (±{marg:.3f})"
-            f"{rtxt} · сумма {sum(p):+.1f}% · худшая просадка {dd:.1f}% · {verdict}")
+    verdict = "✅ positive beyond error" if m - marg > 0 else ("❌ negative beyond error" if m + marg < 0 else "≈ indistinguishable from zero")
+    return (f"{name}: {n} trades · positive {win:.0f}% · mean {m:+.3f}% (±{marg:.3f})"
+            f"{rtxt} · total {sum(p):+.1f}% · max drawdown {dd:.1f}% · {verdict}")
 
 
 def main():
     all_trades, all_ctrl = [], []
     f_trades, f_ctrl = [], []
     for sym in [s.strip().upper() for s in a.symbols.split(",") if s.strip()]:
-        print(f"{sym}: загружаю {len(days)} дней…")
+        print(f"{sym}: loading {len(days)} days…")
         bars = hourly(sym)
         if len(bars) < 500:
-            print("  мало данных, пропускаю"); continue
+            print("  not enough data, skipping"); continue
         tr = backtest(sym, bars)
-        print(f"  часов: {len(bars)}, сделок: {len(tr)}")
+        print(f"  hours: {len(bars)}, trades: {len(tr)}")
         all_trades += tr
         if tr:
             all_ctrl += control(sym, bars, [x["risk_pct"] for x in tr], len(tr) * 20)
@@ -334,92 +334,92 @@ def main():
         htf = htf_trend_series(bars, 4)
         ftr = backtest(sym, bars, htf)
         SETUPS[:] = saved                      # the "retest vs immediate" breakdown uses the unfiltered version
-        print(f"  с фильтром тренда 4 ч: сделок {len(ftr)}")
+        print(f"  with the 4h trend filter: trades {len(ftr)}")
         f_trades += ftr
         if ftr:
             f_ctrl += control(sym, bars, [x["risk_pct"] for x in ftr], len(ftr) * 20, htf)
 
     if not all_trades:
-        raise SystemExit("Сделок нет.")
+        raise SystemExit("No trades.")
     all_trades.sort(key=lambda x: x["t"])
     mid = all_trades[len(all_trades) // 2]["t"]
 
-    print(f"\n=== BOS / CHoCH, вход на ретесте, 1 час · цель {a.target:g}R, безубыток на 1R, выход через {a.maxhold} ч, комиссия {a.fee}% ===\n")
+    print(f"\n=== BOS / CHoCH, entry on retest, 1h · target {a.target:g}R, breakeven at 1R, exit after {a.maxhold} h, fee {a.fee}% ===\n")
     rows = [
-        ("Все сделки", all_trades),
-        ("  BOS (по тренду)", [x for x in all_trades if x["kind"] == "BOS"]),
-        ("  CHoCH (разворот)", [x for x in all_trades if x["kind"] == "CHoCH"]),
-        ("  лонги", [x for x in all_trades if x["dir"] > 0]),
-        ("  шорты", [x for x in all_trades if x["dir"] < 0]),
-        ("  первая половина периода", [x for x in all_trades if x["t"] < mid]),
-        ("  вторая половина периода", [x for x in all_trades if x["t"] >= mid]),
+        ("All trades", all_trades),
+        ("  BOS (with trend)", [x for x in all_trades if x["kind"] == "BOS"]),
+        ("  CHoCH (reversal)", [x for x in all_trades if x["kind"] == "CHoCH"]),
+        ("  longs", [x for x in all_trades if x["dir"] > 0]),
+        ("  shorts", [x for x in all_trades if x["dir"] < 0]),
+        ("  first half of the period", [x for x in all_trades if x["t"] < mid]),
+        ("  second half of the period", [x for x in all_trades if x["t"] >= mid]),
     ]
     for s in sorted({x["sym"] for x in all_trades}):
         rows.append((f"  {s}", [x for x in all_trades if x["sym"] == s]))
     for name, g in rows:
         print(summarize(name, g))
-    print(summarize("\nСлучайные входы с такими же стопами (контроль)", all_ctrl))
+    print(summarize("\nRandom entries with the same stops (control)", all_ctrl))
     diff = statistics.mean(x["pct"] for x in all_trades) - statistics.mean(x["pct"] for x in all_ctrl)
-    print(f"Стратегия лучше случайных входов на {diff:+.3f}% за сделку "
-          f"(контроль тоже в минусе: комиссия + осторожное правило «сначала стоп»)")
+    print(f"Strategy beats random entries by {diff:+.3f}% per trade "
+          f"(the control is negative too: fees + the conservative \"stop first\" rule)")
 
     # ---------- higher-timeframe filter ----------
-    print("\n=== С фильтром тренда 4 ч: лонги только при восходящей структуре 4 ч, шорты — при нисходящей ===\n")
+    print("\n=== With the 4h trend filter: longs only in a rising 4h structure, shorts only in a falling one ===\n")
     if f_trades:
         f_trades.sort(key=lambda x: x["t"])
         fmid = f_trades[len(f_trades) // 2]["t"]
-        for name, g in (("Все сделки с фильтром", f_trades),
+        for name, g in (("All filtered trades", f_trades),
                         ("  BOS", [x for x in f_trades if x["kind"] == "BOS"]),
                         ("  CHoCH", [x for x in f_trades if x["kind"] == "CHoCH"]),
-                        ("  первая половина периода", [x for x in f_trades if x["t"] < fmid]),
-                        ("  вторая половина периода", [x for x in f_trades if x["t"] >= fmid])):
+                        ("  first half of the period", [x for x in f_trades if x["t"] < fmid]),
+                        ("  second half of the period", [x for x in f_trades if x["t"] >= fmid])):
             print(summarize(name, g))
-        print(summarize("Контроль: случайные входы ПО тренду 4 ч", f_ctrl))
-        print(summarize("Для сравнения — без фильтра (как выше)", all_trades))
+        print(summarize("Control: random entries IN the 4h trend", f_ctrl))
+        print(summarize("For comparison — without the filter (as above)", all_trades))
         d1 = statistics.mean(x["r"] for x in f_trades) - statistics.mean(x["r"] for x in all_trades)
         d2 = statistics.mean(x["r"] for x in f_trades) - statistics.mean(x["r"] for x in f_ctrl)
-        print(f"\nФильтр изменил результат стратегии на {d1:+.2f}R за сделку.")
-        print(f"Стратегия с фильтром лучше случайных входов по тренду 4 ч на {d2:+.2f}R.")
-        print("Как читать: если фильтр помог, но случайные входы по тренду 4 ч дают то же самое —")
-        print("работает тренд 4 ч, а не паттерн BOS/CHoCH. Паттерн полезен, только если он лучше этого контроля.")
+        print(f"\nThe filter changed the strategy result by {d1:+.2f}R per trade.")
+        print(f"The filtered strategy beats random entries in the 4h trend by {d2:+.2f}R.")
+        print("How to read: if the filter helped but random entries in the 4h trend do the same,")
+        print("it is the 4h trend that works, not the BOS/CHoCH pattern. The pattern is useful only if it beats this control.")
     else:
-        print("Сделок с фильтром нет.")
+        print("No filtered trades.")
 
     # ---------- breakdown: is the retest entry to blame ----------
-    print("\n=== Вход на ретесте или сразу на пробое? ===")
-    print("Обе версии считаются честно (без знания будущего): та же логика стопа, цели и безубытка.\n")
+    print("\n=== Entry on the retest or right on the break? ===")
+    print("Both versions are computed honestly (no future knowledge): the same stop, target and breakeven logic.\n")
     for kind in ("BOS", "CHoCH"):
-        g = [x for x in SETUPS if x["kind"] == kind and x["status"] != "ждёт"]
+        g = [x for x in SETUPS if x["kind"] == kind and x["status"] != "waiting"]
         if not g:
             continue
-        filled = sum(x["status"].startswith("ретест") for x in g)
-        print(f"{kind}: пробоев {len(g)}, ретест случился в {filled / len(g) * 100:.0f}% случаев")
-        print("   " + summarize("Вход сразу на пробое", [{"pct": x["now_pct"], "r": x["now_r"]} for x in g if "now_pct" in x]))
-        print("   " + summarize("Вход на ретесте     ", [x for x in all_trades if x["kind"] == kind]))
+        filled = sum(x["status"].startswith("retest") for x in g)
+        print(f"{kind}: breaks {len(g)}, a retest happened in {filled / len(g) * 100:.0f}% of cases")
+        print("   " + summarize("Entry right on the break", [{"pct": x["now_pct"], "r": x["now_r"]} for x in g if "now_pct" in x]))
+        print("   " + summarize("Entry on the retest     ", [x for x in all_trades if x["kind"] == kind]))
         print()
-    print("Как читать: если «вход сразу» заметно лучше ретеста — ретест отбирает худшие случаи")
-    print("(настоящий пробой убегает без возврата, ложный — возвращается и исполняет лимитку).")
-    print("Если обе версии около контроля — сам пробой структуры ничего не предсказывает.")
-    print("Сравнивай в R (в единицах риска): у входа сразу стоп дальше, поэтому в % его плюсы и минусы крупнее.")
-    print("⚠️ Сделки перекрываются по времени и зависят от одного и того же пути цены, поэтому реальная")
-    print("  погрешность больше показанной ±. Решают только большие и устойчивые различия.")
+    print("How to read: if the immediate entry is clearly better than the retest, the retest selects the worst cases")
+    print("(a real break runs away without coming back, a false one returns and fills the limit order).")
+    print("If both versions are near the control, the structure break itself predicts nothing.")
+    print("Compare in R (units of risk): the immediate entry has a wider stop, so its gains and losses in % are larger.")
+    print("⚠️ Trades overlap in time and depend on the same price path, so the real")
+    print("  error is larger than the ± shown. Only large and stable differences matter.")
 
     why = {}
     for x in all_trades:
         why[x["why"]] = why.get(x["why"], 0) + 1
-    print("\nКак закрывались сделки: " + ", ".join(f"{k} {v}" for k, v in sorted(why.items(), key=lambda kv: -kv[1])))
-    print(f"Средний риск (расстояние до стопа): {statistics.mean(x['risk_pct'] for x in all_trades):.2f}%")
+    print("\nHow trades closed: " + ", ".join(f"{k} {v}" for k, v in sorted(why.items(), key=lambda kv: -kv[1])))
+    print(f"Mean risk (distance to stop): {statistics.mean(x['risk_pct'] for x in all_trades):.2f}%")
 
     with open("smc_trades.csv", "w", newline="", encoding="utf-8") as f:
         w = csv.writer(f)
-        w.writerow(["время (Сеул)", "монета", "сигнал", "сторона", "вход", "стоп", "риск %", "результат %", "результат R", "выход", "часов"])
+        w.writerow(["time (Seoul)", "coin", "signal", "side", "entry", "stop", "risk %", "result %", "result R", "exit", "hours"])
         for x in all_trades:
             w.writerow([datetime.fromtimestamp(x["t"], KST).strftime("%Y-%m-%d %H:%M"), x["sym"], x["kind"],
-                        "лонг" if x["dir"] > 0 else "шорт", x["entry"], round(x["stop"], 6), round(x["risk_pct"], 3),
+                        "long" if x["dir"] > 0 else "short", x["entry"], round(x["stop"], 6), round(x["risk_pct"], 3),
                         round(x["pct"], 3), round(x["r"], 2), x["why"], x["hold"]])
-    print("\nВсе сделки: smc_trades.csv")
-    print("\nКак читать: стратегия работает, если «в среднем» > 0 сверх погрешности (✅), в ОБЕИХ половинах")
-    print("периода, и заметно лучше случайных входов. Плюс только в одной половине — подгонка под прошлое.")
+    print("\nAll trades: smc_trades.csv")
+    print("\nHow to read: the strategy works if the mean > 0 beyond the error (✅) in BOTH halves")
+    print("of the period and clearly beats random entries. A plus in only one half is overfitting to the past.")
 
 
 if __name__ == "__main__":

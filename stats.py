@@ -19,9 +19,9 @@ if os.path.exists(path):
     sigs = [bot.Signal.from_dict(x) for x in d.get("signals", [])]
     mids = d.get("mids", {})
     age = time.time() - d.get("saved", 0)
-    print(f"\n⏳ Открытые позиции ({len(sigs)}), результат в сторону крупного игрока, до комиссии"
-          f" · данные {int(age)} с назад:")
+    print(f"\n⏳ Open positions ({len(sigs)}), result in the large player's direction, before fees"
+          f" · data from {int(age)} s ago:")
     for s in sorted(sigs, key=lambda x: -x.t0):
         print("  " + s.line(mids.get(s.sym)))
     if age > 60:
-        print("  ⚠️ Файл давно не обновлялся — бот, похоже, не запущен")
+        print("  ⚠️ The file has not been updated for a while — the bot does not seem to be running")

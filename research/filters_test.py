@@ -43,7 +43,7 @@ import smc_backtest as sb
 
 a = sb.a
 Z = 2.39          # 98.3% — correction for three filters (Bonferroni: 5% / 3)
-NAMES = {"sweep": "снятие ликвидности", "strength": "сильный пробой", "fvg": "имбаланс (FVG)"}
+NAMES = {"sweep": "liquidity sweep", "strength": "strong breakout", "fvg": "imbalance (FVG)"}
 
 
 def stats(g):
@@ -55,11 +55,11 @@ def stats(g):
 
 def r_line(name, g):
     if not g:
-        return f"{name}: нет сделок"
+        return f"{name}: no trades"
     m, sd, n = stats(g)
     pm = statistics.mean(x["pct"] for x in g)
     win = sum(x["pct"] > 0 for x in g) / n * 100
-    return f"{name}: {n} сделок · в плюсе {win:.0f}% · {m:+.2f}R (±{Z * sd / math.sqrt(n):.2f}) · {pm:+.3f}% на сделку"
+    return f"{name}: {n} trades · positive {win:.0f}% · {m:+.2f}R (±{Z * sd / math.sqrt(n):.2f}) · {pm:+.3f}% per trade"
 
 
 def diff(g1, g2):
@@ -74,10 +74,10 @@ def main():
     key = f_args.filter
     trades, ctrl_yes, ctrl_no = [], [], []
     for sym in [s.strip().upper() for s in a.symbols.split(",") if s.strip()]:
-        print(f"{sym}: загружаю {len(sb.days)} дней…")
+        print(f"{sym}: loading {len(sb.days)} days…")
         bars = sb.hourly(sym)
         if len(bars) < 500:
-            print("  мало данных, пропускаю"); continue
+            print("  not enough data, skipping"); continue
         t = sb.backtest(sym, bars)
         for grp in (True, False):
             g = [x for x in t if x["feat"][key] == grp]
@@ -87,46 +87,46 @@ def main():
                 for x in g:                       # control on the same coin with the same stops
                     x["ctrl"] = statistics.mean(y["r"] for y in c)
         trades += t
-        print(f"  сделок: {len(t)}, с признаком «{NAMES[key]}»: {sum(x['feat'][key] for x in t)}")
+        print(f"  trades: {len(t)}, with feature \"{NAMES[key]}\": {sum(x['feat'][key] for x in t)}")
     if not trades:
-        raise SystemExit("Сделок нет.")
+        raise SystemExit("No trades.")
     trades.sort(key=lambda x: x["t"])
     mid = trades[len(trades) // 2]["t"]
 
     yes = [x for x in trades if x["feat"][key]]
     no = [x for x in trades if not x["feat"][key]]
-    print(f"\n=== Тест 6: фильтр «{NAMES[key]}» · {a.symbols} · {a.days} дней · R и % после комиссии ===\n")
-    print(r_line("Все сделки (как сейчас в боте)", trades))
-    print(r_line("  С признаком", yes))
-    print(r_line("  Без признака", no))
+    print(f"\n=== Test 6: filter \"{NAMES[key]}\" · {a.symbols} · {a.days} days · R and % after fees ===\n")
+    print(r_line("All trades (as in the bot now)", trades))
+    print(r_line("  With the feature", yes))
+    print(r_line("  Without the feature", no))
     for kind in ("BOS", "CHoCH"):
-        print(r_line(f"  {kind} с признаком", [x for x in yes if x["kind"] == kind]))
+        print(r_line(f"  {kind} with the feature", [x for x in yes if x["kind"] == kind]))
 
-    print(r_line("\nКонтроль для сделок с признаком (случайные, те же стопы)", ctrl_yes))
-    print(r_line("Контроль для сделок без признака", ctrl_no))
+    print(r_line("\nControl for trades with the feature (random, same stops)", ctrl_yes))
+    print(r_line("Control for trades without the feature", ctrl_no))
 
     edge = lambda g: [{"r": x["r"] - x["ctrl"]} for x in g]     # result minus its own control
     ey, en = edge(yes), edge(no)
-    print(f"\nПреимущество над своим контролем: с признаком {stats(ey)[0]:+.2f}R, без признака {stats(en)[0]:+.2f}R")
+    print(f"\nEdge over own control: with the feature {stats(ey)[0]:+.2f}R, without {stats(en)[0]:+.2f}R")
     d, m = diff(ey, en)
-    print(f"С признаком лучше, чем без, на {d:+.2f}R (погрешность ±{m:.2f}R, интервал 98.3%)")
+    print(f"With the feature better than without by {d:+.2f}R (error ±{m:.2f}R, 98.3% interval)")
     ok_halves = True
-    for name, f in (("первая половина", lambda x: x["t"] < mid), ("вторая половина", lambda x: x["t"] >= mid)):
+    for name, f in (("first half", lambda x: x["t"] < mid), ("second half", lambda x: x["t"] >= mid)):
         y = edge([x for x in yes if f(x)])
         n = edge([x for x in no if f(x)])
         dh = (stats(y)[0] - stats(n)[0]) if y and n else 0
         ok_halves &= dh > 0
-        print(f"  {name}: с признаком {stats(y)[0]:+.2f}R ({len(y)}), без {stats(n)[0]:+.2f}R ({len(n)}) → {dh:+.2f}R")
+        print(f"  {name}: with {stats(y)[0]:+.2f}R ({len(y)}), without {stats(n)[0]:+.2f}R ({len(n)}) → {dh:+.2f}R")
 
     if d - m > 0 and ok_halves:
-        print("\n✅ Критерий выполнен. Следующий шаг — проверка на чистых данных:")
+        print("\n✅ Criterion met. Next step: a check on clean data:")
         print(f"   python research/filters_test.py --filter {key} --symbols BNBUSDT,XRPUSDT,DOGEUSDT")
         print(f"   python research/filters_test.py --filter {key} --symbols BTCUSDT,ETHUSDT,SOLUSDT,BNBUSDT,XRPUSDT,DOGEUSDT --end 2025-12-06")
     elif d > 0 and ok_halves:
-        print("\n≈ С признаком лучше в обеих половинах, но разница в пределах погрешности — не доказано.")
+        print("\n≈ Better with the feature in both halves, but the difference is within the error — not proven.")
     else:
-        print("\n❌ Критерий не выполнен: признак не отделяет хорошие сделки от плохих.")
-    print("\n⚠️ Сделки перекрываются по времени, реальная погрешность больше показанной ±.")
+        print("\n❌ Criterion not met: the feature does not separate good trades from bad ones.")
+    print("\n⚠️ Trades overlap in time, the real error is larger than the ± shown.")
 
 
 if __name__ == "__main__":

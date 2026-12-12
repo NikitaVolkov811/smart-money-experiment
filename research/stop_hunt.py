@@ -63,7 +63,7 @@ def smc_stopped(bars, trades):
     out = []
     idx = bar_index(bars)
     for x in trades:
-        if x["why"] != "стоп":
+        if x["why"] != "stop":
             continue
         i = idx[x["t"]]
         j = i + x["hold"]
@@ -81,7 +81,7 @@ def control_stopped(bars, risks, n):
         entry = bars[i][1]
         stop = entry * (1 - d * rnd.choice(risks) / 100)
         _, _, j, why = sb.simulate(bars, i, d, entry, stop, mid_bar=False)
-        if why == "стоп":
+        if why == "stop":
             out.append(after_stop(bars, j, d, entry, stop))
     return out
 
@@ -94,12 +94,12 @@ def share(rows, k):
 
 def line(name, rows):
     if not rows:
-        return f"{name}: нет"
+        return f"{name}: none"
     pt, n = share(rows, 0)
     pe, _ = share(rows, 1)
     ps, _ = share(rows, 2)
-    return (f"{name}: {n} выбитых стопов · дошла до цели {pt * 100:.0f}% · "
-            f"вернулась ко входу {pe * 100:.0f}% · «спас бы» стоп на 0.25R дальше {ps * 100:.0f}%")
+    return (f"{name}: {n} stop-outs · reached target {pt * 100:.0f}% · "
+            f"returned to entry {pe * 100:.0f}% · a stop 0.25R further would have \"saved\" {ps * 100:.0f}%")
 
 
 def diff_ci(p1, n1, p2, n2):
@@ -110,47 +110,47 @@ def diff_ci(p1, n1, p2, n2):
 def main():
     smc, ctrl = [], []
     for sym in [s.strip().upper() for s in a.symbols.split(",") if s.strip()]:
-        print(f"{sym}: загружаю {len(sb.days)} дней…")
+        print(f"{sym}: loading {len(sb.days)} days…")
         bars = sb.hourly(sym)
         if len(bars) < 500:
-            print("  мало данных, пропускаю"); continue
+            print("  not enough data, skipping"); continue
         trades = sb.backtest(sym, bars)
         risks = [x["risk_pct"] for x in trades] or [1.0]
         s = smc_stopped(bars, trades)
         c = control_stopped(bars, risks, len(s) * 20)
-        print(f"  сделок: {len(trades)}, из них выбито по стопу: {len(s)}; контроль: {len(c)}")
+        print(f"  trades: {len(trades)}, stopped out: {len(s)}; control: {len(c)}")
         smc += s
         ctrl += c
     if not smc:
-        raise SystemExit("Выбитых стопов нет.")
+        raise SystemExit("No stop-outs.")
 
-    print(f"\n=== Тест 2: охота за стопами · что было за {AFTER} ч после выбитого стопа ===\n")
-    print(line("SMC, все", smc))
+    print(f"\n=== Test 2: stop hunting · what happened in the {AFTER} h after a stop-out ===\n")
+    print(line("SMC, all", smc))
     print(line("  BOS", [r for r in smc if r[3] == "BOS"]))
     print(line("  CHoCH", [r for r in smc if r[3] == "CHoCH"]))
     smc_sorted = sorted(smc, key=lambda r: r[4])
     mid = smc_sorted[len(smc_sorted) // 2][4]
-    print(line("  первая половина периода", [r for r in smc if r[4] < mid]))
-    print(line("  вторая половина периода", [r for r in smc if r[4] >= mid]))
-    print(line("\nКонтроль: случайные входы, тоже выбитые", ctrl))
+    print(line("  first half of the period", [r for r in smc if r[4] < mid]))
+    print(line("  second half of the period", [r for r in smc if r[4] >= mid]))
+    print(line("\nControl: random entries, also stopped out", ctrl))
 
     p1, n1 = share(smc, 0)
     p2, n2 = share(ctrl, 0)
     dlt, m = diff_ci(p1, n1, p2, n2)
-    print(f"\nГлавная цифра: после стопа SMC цена доходит до цели на {dlt * 100:+.1f} п.п. "
-          f"{'чаще' if dlt >= 0 else 'реже'}, чем у случайных (погрешность ±{m * 100:.1f} п.п.)")
+    print(f"\nKey number: after an SMC stop-out the price reaches the target {dlt * 100:+.1f} pp "
+          f"{'more often' if dlt >= 0 else 'less often'} than for random ones (error ±{m * 100:.1f} pp)")
     if dlt - m > 0:
-        verdict = "✅ Разница больше погрешности: похоже на прицельное выбивание стопов"
+        verdict = "✅ The difference exceeds the error: looks like deliberate stop hunting"
     elif dlt + m < 0:
-        verdict = "❌ Наоборот: после стопа SMC цена доходит до цели РЕЖЕ случайного — стоп выбивает настоящий разворот"
+        verdict = "❌ The opposite: after an SMC stop-out the price reaches the target LESS often than random — the stop is hit by a real reversal"
     else:
-        verdict = "≈ Разницы нет: стопы SMC выбивает обычный шум, а не охота"
+        verdict = "≈ No difference: SMC stops are hit by ordinary noise, not hunting"
     print(verdict)
-    print("\nКак читать:")
-    print("  • «дошла до цели» — главный критерий из журнала.")
-    print("  • «вернулась ко входу» и «спас бы стоп на 0.25R дальше» — только для понимания, не для решения;")
-    print("    вторая цифра грубая: не знает порядка цен внутри часа.")
-    print("  • Сделки и стопы перекрываются по времени, реальная погрешность больше показанной.")
+    print("\nHow to read:")
+    print("  • \"reached target\" is the main criterion from the journal.")
+    print("  • \"returned to entry\" and \"a stop 0.25R further\" are for understanding only, not for the decision;")
+    print("    the second number is rough: it does not know the price order within an hour.")
+    print("  • Trades and stops overlap in time, the real error is larger than shown.")
 
 
 if __name__ == "__main__":

@@ -28,10 +28,10 @@ a = sb.a
 def main():
     bos, choch, ctrl = [], [], []
     for sym in [s.strip().upper() for s in a.symbols.split(",") if s.strip()]:
-        print(f"{sym}: загружаю {len(sb.days)} дней…")
+        print(f"{sym}: loading {len(sb.days)} days…")
         bars = sb.hourly(sym)
         if len(bars) < 500:
-            print("  мало данных, пропускаю"); continue
+            print("  not enough data, skipping"); continue
         sb.SETUPS.clear()
         sb.backtest(sym, bars)
         g = [dict(x, sym=sym) for x in sb.SETUPS if "now_r" in x]
@@ -40,37 +40,37 @@ def main():
         choch += [x for x in g if x["kind"] == "CHoCH"]
         if b:
             ctrl += sb.control(sym, bars, [x["now_risk"] for x in b], len(b) * 20)
-        print(f"  часов: {len(bars)}, пробоев BOS: {len(b)}")
+        print(f"  hours: {len(bars)}, BOS breaks: {len(b)}")
     if not bos:
-        raise SystemExit("Пробоев нет.")
+        raise SystemExit("No breaks.")
 
     rows = lambda g: [{"pct": x["now_pct"], "r": x["now_r"], "t": x["t"], "sym": x["sym"]} for x in g]
     B = sorted(rows(bos), key=lambda x: x["t"])
     mid = B[len(B) // 2]["t"]
-    print(f"\n=== Тест 4: вход сразу на пробое BOS · {a.symbols} · {a.days} дней ===\n")
-    print(sb.summarize("BOS, вход сразу", B))
+    print(f"\n=== Test 4: entry right on the BOS break · {a.symbols} · {a.days} days ===\n")
+    print(sb.summarize("BOS, immediate entry", B))
     h1 = [x for x in B if x["t"] < mid]
     h2 = [x for x in B if x["t"] >= mid]
-    print(sb.summarize("  первая половина периода", h1))
-    print(sb.summarize("  вторая половина периода", h2))
+    print(sb.summarize("  first half of the period", h1))
+    print(sb.summarize("  second half of the period", h2))
     for s in sorted({x["sym"] for x in B}):
         print(sb.summarize(f"  {s}", [x for x in B if x["sym"] == s]))
-    print(sb.summarize("\nКонтроль: случайные входы с такими же стопами", ctrl))
-    print(sb.summarize("Для справки — CHoCH, вход сразу", rows(choch)))
+    print(sb.summarize("\nControl: random entries with the same stops", ctrl))
+    print(sb.summarize("For reference — CHoCH, immediate entry", rows(choch)))
 
     m = statistics.mean(x["r"] for x in B)
     m1 = statistics.mean(x["r"] for x in h1)
     m2 = statistics.mean(x["r"] for x in h2)
     mc = statistics.mean(x["r"] for x in ctrl)
-    print(f"\nВ R: всего {m:+.2f}R · половины {m1:+.2f}R / {m2:+.2f}R · контроль {mc:+.2f}R · "
-          f"лучше контроля на {m - mc:+.2f}R")
+    print(f"\nIn R: total {m:+.2f}R · halves {m1:+.2f}R / {m2:+.2f}R · control {mc:+.2f}R · "
+          f"better than control by {m - mc:+.2f}R")
     if m > 0 and m1 > 0 and m2 > 0 and m > mc:
-        print("✅ Критерий из журнала выполнен: находка подтвердилась на новых монетах.")
-        print("   Это ещё не доказательство прибыли (погрешность смотри выше), но уже повод")
-        print("   запустить второй бумажный счёт с входом сразу на пробое BOS.")
+        print("✅ The journal criterion is met: the finding held on new coins.")
+        print("   This is not yet proof of profit (see the error above), but it is a reason")
+        print("   to start a second paper account with entry right on the BOS break.")
     else:
-        print("❌ Критерий не выполнен: +0.07R на BTC/ETH/SOL не повторился — скорее всего, это было везение.")
-    print("\n⚠️ Пробои перекрываются по времени, реальная погрешность больше показанной ±.")
+        print("❌ The criterion is not met: +0.07R on BTC/ETH/SOL did not repeat — most likely it was luck.")
+    print("\n⚠️ Breaks overlap in time, the real error is larger than the ± shown.")
 
 
 if __name__ == "__main__":

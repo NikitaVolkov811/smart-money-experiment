@@ -33,11 +33,11 @@ KST = timezone(timedelta(hours=9))
 ap = argparse.ArgumentParser()
 ap.add_argument("--symbols", default="BTCUSDT,ETHUSDT")
 ap.add_argument("--days", type=int, default=60)
-ap.add_argument("--end", default="", help="последний день UTC, ГГГГ-ММ-ДД (по умолчанию — позавчера)")
-ap.add_argument("--move", type=float, default=2.5, help="резкое движение = столько %% за --horizon мин")
+ap.add_argument("--end", default="", help="last UTC day, YYYY-MM-DD (default: the day before yesterday)")
+ap.add_argument("--move", type=float, default=2.5, help="sharp move = this many %% within --horizon min")
 ap.add_argument("--horizon", type=int, default=60)
-ap.add_argument("--pre", type=int, default=120, help="окно до движения, мин")
-ap.add_argument("--gap", type=int, default=15, help="зазор между окном и началом движения, мин")
+ap.add_argument("--pre", type=int, default=120, help="window before the move, min")
+ap.add_argument("--gap", type=int, default=15, help="gap between the window and the move start, min")
 ap.add_argument("--cache", default=os.path.join("history", "klines"))
 a = ap.parse_args()
 
@@ -94,13 +94,13 @@ def z(x, arr):
 
 results, controls, scan = [], [], []
 for sym in [s.strip().upper() for s in a.symbols.split(",") if s.strip()]:
-    print(f"{sym}: загружаю {len(days)} дней минутных свечей…")
+    print(f"{sym}: loading {len(days)} days of 1m candles…")
     bars = []
     for d in days:
         bars += fetch(sym, d)
     bars.sort()
     if len(bars) < 10000:
-        print(f"  мало данных ({len(bars)} мин), пропускаю"); continue
+        print(f"  not enough data ({len(bars)} min), skipping"); continue
     T = [b[0] for b in bars]; C = [b[3] for b in bars]; F = [b[4] for b in bars]
     n = len(bars)
     cumF = [0.0]
@@ -152,7 +152,7 @@ for sym in [s.strip().upper() for s in a.symbols.split(",") if s.strip()]:
         ft = features(i)
         if ft:
             controls.append({"move": fwd(i), "zf": ft[0], "zc": ft[1], "abs": ft[2]})
-    print(f"  резких движений ≥{a.move}% за {a.horizon} мин: {len(cand)}")
+    print(f"  sharp moves ≥{a.move}% within {a.horizon} min: {len(cand)}")
     # REVERSE check: every time flow is unusually strong, what happened next?
     # The signal uses a window that ends NOW, entry is now (as in real trading).
     i, last = 7 * 1440 + a.pre + 1, -10 ** 9
@@ -169,7 +169,7 @@ for sym in [s.strip().upper() for s in a.symbols.split(",") if s.strip()]:
         i += 15
 
 if not results:
-    raise SystemExit("Резких движений не найдено — уменьши --move или увеличь --days.")
+    raise SystemExit("No sharp moves found — lower --move or increase --days.")
 
 
 def hit_flow(r):      # flow before the move in the same direction as the move
@@ -191,20 +191,20 @@ def binom_p(k, n):    # probability of getting ≥k hits out of n with a fair co
     return min(1.0, 2 * sum(math.comb(n, i) for i in range(m, n + 1)) / 2 ** n)
 
 
-print(f"\n=== Резкие движения (≥{a.move}% за {a.horizon} мин), окно до них: {a.pre} мин с зазором {a.gap} мин ===")
-print("Поток σ  — покупки минус продажи по рынку, в сигмах от обычного (+ покупали, − продавали)")
-print("Скрытый σ — поток минус сдвиг цены (+ скрытый продавец, − скрытый покупатель)\n")
-print(f"{'время (Сеул)':<14}{'монета':<9}{'ход':>8}{'новость?':>10}{'поток σ':>9}{'угадал':>8}{'скрытый σ':>11}{'угадал':>8}")
+print(f"\n=== Sharp moves (≥{a.move}% within {a.horizon} min), window before them: {a.pre} min with a {a.gap} min gap ===")
+print("Flow σ   — market buys minus sells, in sigmas from normal (+ buying, − selling)")
+print("Hidden σ — flow minus price change (+ hidden seller, − hidden buyer)\n")
+print(f"{'time (Seoul)':<14}{'coin':<9}{'move':>8}{'news?':>10}{'flow σ':>9}{'hit':>8}{'hidden σ':>11}{'hit':>8}")
 for r in sorted(results, key=lambda r: r["t"]):
     print(f"{datetime.fromtimestamp(r['t'], KST).strftime('%d.%m %H:%M'):<14}{r['sym']:<9}{r['move']:>+7.2f}%"
-          f"{'плановая' if r['sched'] else '':>10}{r['zf']:>+9.1f}{'✅' if hit_flow(r) else '❌':>7}"
+          f"{'scheduled' if r['sched'] else '':>10}{r['zf']:>+9.1f}{'✅' if hit_flow(r) else '❌':>7}"
           f"{r['abs']:>+11.1f}{'✅' if hit_abs(r) else '❌':>7}")
 
-print("\n=== Итог: угадывают ли признаки направление? (монетка = 50%) ===")
-groups = [("Все резкие движения", results),
-          ("  — во время плановых новостей", [r for r in results if r["sched"]]),
-          ("  — все остальные", [r for r in results if not r["sched"]]),
-          ("  — только с сильным признаком (|σ| ≥ 2)", None)]
+print("\n=== Summary: do the features guess the direction? (coin flip = 50%) ===")
+groups = [("All sharp moves", results),
+          ("  — during scheduled news", [r for r in results if r["sched"]]),
+          ("  — all others", [r for r in results if not r["sched"]]),
+          ("  — strong feature only (|σ| ≥ 2)", None)]
 # the same event on BTC and ETH is one case, not two
 uniq, seen = [], []
 for r in sorted(results, key=lambda r: (r["t"], r["sym"] != "BTCUSDT")):
@@ -212,47 +212,47 @@ for r in sorted(results, key=lambda r: (r["t"], r["sym"] != "BTCUSDT")):
         uniq.append(r); seen.append(r["t"])
 # "quiet before the move": price barely moved in the window, so it is not the continuation of an ongoing crash
 calm = [r for r in uniq if not r["sched"] and abs(r["zc"]) < 1]
-groups += [("Уникальные события (BTC+ETH в одну минуту = 1)", uniq),
-           ("  — неплановые, и до движения было ТИХО (цена < 1σ)", calm)]
+groups += [("Unique events (BTC+ETH in the same minute = 1)", uniq),
+           ("  — unscheduled, and QUIET before the move (price < 1σ)", calm)]
 for name, g in groups:
     if g is None:
         gf = [r for r in results if abs(r["zf"]) >= 2]
         ga = [r for r in results if abs(r["abs"]) >= 2]
         kf, ka = sum(map(hit_flow, gf)), sum(map(hit_abs, ga))
-        print(f"{name}: поток {kf}/{len(gf)} ({pct([hit_flow(r) for r in gf]):.0f}%, p={binom_p(kf, len(gf)):.2f}) · "
-              f"скрытый {ka}/{len(ga)} ({pct([hit_abs(r) for r in ga]):.0f}%, p={binom_p(ka, len(ga)):.2f})")
+        print(f"{name}: flow {kf}/{len(gf)} ({pct([hit_flow(r) for r in gf]):.0f}%, p={binom_p(kf, len(gf)):.2f}) · "
+              f"hidden {ka}/{len(ga)} ({pct([hit_abs(r) for r in ga]):.0f}%, p={binom_p(ka, len(ga)):.2f})")
         continue
     if not g:
-        print(f"{name}: нет"); continue
+        print(f"{name}: none"); continue
     kf, ka = sum(map(hit_flow, g)), sum(map(hit_abs, g))
-    print(f"{name} (n={len(g)}): поток угадал {kf}/{len(g)} = {pct([hit_flow(r) for r in g]):.0f}% (p={binom_p(kf, len(g)):.2f}) · "
-          f"скрытый игрок {ka}/{len(g)} = {pct([hit_abs(r) for r in g]):.0f}% (p={binom_p(ka, len(g)):.2f})")
+    print(f"{name} (n={len(g)}): flow hit {kf}/{len(g)} = {pct([hit_flow(r) for r in g]):.0f}% (p={binom_p(kf, len(g)):.2f}) · "
+          f"hidden player {ka}/{len(g)} = {pct([hit_abs(r) for r in g]):.0f}% (p={binom_p(ka, len(g)):.2f})")
 cf = pct([hit_flow(r) for r in controls]); ca = pct([hit_abs(r) for r in controls])
-print(f"Случайные моменты (n={len(controls)}): поток {cf:.0f}% · скрытый игрок {ca:.0f}%  ← это планка")
+print(f"Random moments (n={len(controls)}): flow {cf:.0f}% · hidden player {ca:.0f}%  ← this is the bar")
 # ---------- reverse check ----------
-print(f"\n=== Обратная проверка: если поток необычно сильный — стоит ли идти за ним? ===")
-print(f"Каждые 15 мин считаем поток за последние {a.pre} мин. Сигнал: |σ| ≥ 2 (не чаще раза в {a.horizon} мин).")
-print(f"Вход сразу, выход через {a.horizon} мин, комиссия 0.11% вычтена.\n")
+print(f"\n=== Reverse check: if flow is unusually strong, is it worth following? ===")
+print(f"Every 15 min the flow over the last {a.pre} min is computed. Signal: |σ| ≥ 2 (at most once per {a.horizon} min).")
+print(f"Entry immediately, exit after {a.horizon} min, 0.11% fee deducted.\n")
 base_big = sum(abs(r["move"]) >= a.move for r in controls) / max(1, len(controls)) * 100
-for name, g in (("Все сильные потоки (|σ| ≥ 2)", scan),
-                ("  — очень сильные (|σ| ≥ 3)", [r for r in scan if abs(r["zf"]) >= 3]),
-                ("  — сильный поток при ТИХОЙ цене (|σ цены| < 1)", [r for r in scan if abs(r["zc"]) < 1])):
+for name, g in (("All strong flows (|σ| ≥ 2)", scan),
+                ("  — very strong (|σ| ≥ 3)", [r for r in scan if abs(r["zf"]) >= 3]),
+                ("  — strong flow with a QUIET price (|price σ| < 1)", [r for r in scan if abs(r["zc"]) < 1])):
     if not g:
-        print(f"{name}: нет"); continue
+        print(f"{name}: none"); continue
     net = [r["ret"] - 0.11 for r in g]
     win = sum(x > 0 for x in net)
     big = sum(r["big"] for r in g) / len(g) * 100
-    print(f"{name}: сигналов {len(g)} · в плюсе {win}/{len(g)} = {win / len(g) * 100:.0f}% (p={binom_p(win, len(g)):.2f}) · "
-          f"в среднем {statistics.mean(net):+.2f}% · резкое движение после: {big:.0f}% (обычно {base_big:.1f}%)")
-print("Если «в среднем» после комиссии > 0, а «в плюсе» заметно больше 50% — это рабочий сигнал.")
-print("Если сильный поток почти никогда не ведёт к резкому движению — он бесполезен как предупреждение,")
-print("даже если перед резкими движениями он бывает.")
+    print(f"{name}: signals {len(g)} · positive {win}/{len(g)} = {win / len(g) * 100:.0f}% (p={binom_p(win, len(g)):.2f}) · "
+          f"mean {statistics.mean(net):+.2f}% · sharp move after: {big:.0f}% (normally {base_big:.1f}%)")
+print("If the mean after fees > 0 and \"positive\" is clearly above 50%, it is a working signal.")
+print("If strong flow almost never leads to a sharp move, it is useless as a warning,")
+print("even if it does occur before sharp moves.")
 
-print("\nКак читать: p — вероятность получить такой результат случайно. p < 0.05 и процент заметно выше")
-print("случайных моментов — признак действительно что-то говорит о будущем движении.")
-print("«Тихо до движения» — главная строка: если поток угадывает там, значит кто-то набирал")
-print("позицию заранее, пока цена стояла. Если угадывает только при шумном окне — это просто")
-print("продолжение уже начавшегося движения, а не знание будущего.")
-print("Процент заметно НИЖЕ 50% при малом p — тоже информация: признак работает наоборот.")
-print("Гипотеза «умных денег» подтверждается, если у НЕплановых движений угадывание выше,")
-print("чем у плановых новостей (их заранее не знает никто).")
+print("\nHow to read: p is the probability of getting such a result by chance. p < 0.05 and a share clearly above")
+print("random moments means the feature really says something about the coming move.")
+print("\"Quiet before the move\" is the key row: if flow guesses there, someone was building")
+print("a position in advance while the price stood still. If it guesses only in a noisy window, it is just")
+print("the continuation of a move already under way, not knowledge of the future.")
+print("A share clearly BELOW 50% with a small p is information too: the feature works the other way.")
+print("The smart money hypothesis is supported if UNscheduled moves are guessed better")
+print("than scheduled news (which nobody knows in advance).")

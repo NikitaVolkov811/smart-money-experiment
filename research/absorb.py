@@ -1,17 +1,17 @@
 """
-Ретро-проверка гипотезы «умного кошелька» на истории сделок Bybit.
+Retro check of the "smart wallet" hypothesis on Bybit trade history.
 
-ГИПОТЕЗА: перед крупным падением кто-то скрыто продаёт (айсберг) на локальной вершине.
-След: на вершине покупатели по рынку купили ОЧЕНЬ много, но цена так и не прошла выше,
-а потом пошло падение. Для роста — зеркально: на дне продали очень много, цена не прошла ниже.
+HYPOTHESIS: before a big drop someone quietly sells (iceberg) at a local top.
+Footprint: at the top, market buyers bought A LOT, yet the price never went higher,
+and then the drop came. For a rise it is the mirror image: a lot sold at the bottom, price did not go lower.
 
-    python research/absorb.py                                   # BTC, пятница 4.12 — суббота 5.12 (Сеул)
-    python research/absorb.py --source binance          # то же по фьючерсам Binance (там основной объём)
+    python research/absorb.py                                   # BTC, Friday 4.12 – Saturday 5.12 (Seoul)
+    python research/absorb.py --source binance          # same on Binance futures (where most volume is)
     python research/absorb.py --symbol ETHUSDT
     python research/absorb.py --start "2026-12-04 00:00" --end "2026-12-05 12:00" --band 0.1
 
-Время в параметрах и в отчёте — по Сеулу. Данные: public.bybit.com или data.binance.vision
-(скачиваются один раз в папку history/). Результат: консоль + absorb_<источник>_<монета>.html.
+Times in arguments and in the report are Seoul time. Data: public.bybit.com or data.binance.vision
+(downloaded once into history/). Output: console + absorb_<source>_<coin>.html.
 """
 import argparse
 import csv
@@ -40,7 +40,7 @@ a = ap.parse_args()
 
 t_start = datetime.strptime(a.start, "%Y-%m-%d %H:%M").replace(tzinfo=KST)
 t_end = datetime.strptime(a.end, "%Y-%m-%d %H:%M").replace(tzinfo=KST)
-# берём с запасом 12 ч после конца, чтобы видеть, что было дальше
+# take an extra 12 h after the end to see what happened next
 t_load_end = t_end + timedelta(hours=12)
 
 
@@ -48,7 +48,7 @@ def kst(ts):
     return datetime.fromtimestamp(ts, KST).strftime("%d.%m %H:%M")
 
 
-# ---------- загрузка ----------
+# ---------- loading ----------
 SOURCES = {
     "bybit": ("https://public.bybit.com/trading/{s}/{s}{d}.csv.gz", "{s}{d}.csv.gz"),
     "binance": ("https://data.binance.vision/data/futures/um/daily/aggTrades/{s}/{s}-aggTrades-{d}.zip",
@@ -74,7 +74,7 @@ def download(url, path):
 
 def to_sec(t):
     t = float(t)
-    return t / 1e6 if t > 1e14 else t / 1e3 if t > 1e11 else t   # мкс / мс / с
+    return t / 1e6 if t > 1e14 else t / 1e3 if t > 1e11 else t   # µs / ms / s
 
 
 def load_day(day):
@@ -91,7 +91,7 @@ def load_day(day):
     # Binance aggTrades: agg_id, price, qty, first_id, last_id, time, is_buyer_maker[, best_match]
     with zipfile.ZipFile(path) as z, z.open(z.namelist()[0]) as raw:
         for row in csv.reader(io.TextIOWrapper(raw, encoding="utf-8")):
-            if not row or not row[0][:1].isdigit():      # строка-заголовок
+            if not row or not row[0][:1].isdigit():      # header row
                 continue
             maker_is_buyer = row[6].strip().lower() == "true"
             yield to_sec(row[5]), ("Sell" if maker_is_buyer else "Buy"), float(row[1]), float(row[2])
@@ -101,7 +101,7 @@ days = sorted({(t_start - timedelta(hours=2) + timedelta(days=i)).astimezone(tim
                for i in range((t_load_end - t_start).days + 2)})
 print(f"{a.symbol} [{a.source}]: {a.start} — {a.end} (Сеул), дни UTC: {', '.join(days)}")
 
-# минутные бары + объём по ценовым уровням внутри минуты
+# 1-minute bars + volume by price level within the minute
 bars = {}                                  # minute_ts -> [o,h,l,c,buy_usd,sell_usd]
 levels = defaultdict(lambda: defaultdict(lambda: [0.0, 0.0]))   # minute -> bucket -> [buy, sell]
 lo_ts, hi_ts = (t_start - timedelta(minutes=a.before + a.swing)).timestamp(), t_load_end.timestamp()
@@ -112,7 +112,7 @@ for day in days:
         if not lo_ts <= ts <= hi_ts:
             continue
         if bucket_w is None:
-            bucket_w = p * 0.0002          # ~0.02% от цены: для BTC ≈ $10
+            bucket_w = p * 0.0002          # ~0.02% of the price: for BTC ≈ $10
         m = int(ts // 60 * 60)
         usd = p * q
         b = bars.get(m)
@@ -143,7 +143,7 @@ def price_at(m):
     return C[i]
 
 
-# ---------- экстремумы ----------
+# ---------- extremes ----------
 def swings():
     out, w = [], a.swing
     for i, m in enumerate(mins):
@@ -154,7 +154,7 @@ def swings():
             out.append(("high", m, H[i]))
         if L[i] == min(L[lo:hi]):
             out.append(("low", m, L[i]))
-    # убираем дубли подряд (плато)
+    # drop consecutive duplicates (plateaus)
     res = []
     for s in out:
         if res and res[-1][0] == s[0] and s[1] - res[-1][1] < a.swing * 60:
@@ -164,7 +164,7 @@ def swings():
 
 
 def absorbed(kind, m, price):
-    """Сколько встречного рыночного объёма прошло в зоне у экстремума за `before` мин до него и 10 мин после."""
+    """How much opposing market volume traded in the zone near the extreme over `before` min before it and 10 min after."""
     band = price * a.band / 100
     b_lo, b_hi = int((price - band) // bucket_w), int((price + band) // bucket_w)
     vol = 0.0
@@ -182,7 +182,7 @@ for kind, m, price in swings():
     for hrs in (1, 4, 12):
         p2 = price_at(m + hrs * 3600)
         after[hrs] = (p2 - price) / price * 100
-    # «в сторону гипотезы»: после вершины — вниз, после дна — вверх
+    # "in the hypothesis direction": down after a top, up after a bottom
     sign = -1 if kind == "high" else 1
     rows.append({"kind": kind, "t": m, "price": price, "vol": vol,
                  **{f"move_{h}h": after[h] for h in after},
@@ -194,7 +194,7 @@ med = statistics.median(r["vol"] for r in rows) or 1
 for r in rows:
     r["x"] = r["vol"] / med
 
-# ---------- крупнейшее падение и рост ----------
+# ---------- largest drop and rise ----------
 def biggest_move(direction):
     best = (0, None, None)
     span = 12 * 60
@@ -214,7 +214,7 @@ def biggest_move(direction):
 
 dn, up = biggest_move("down"), biggest_move("up")
 
-# ---------- отчёт ----------
+# ---------- report ----------
 L_ = []
 L_.append(f"\n=== {a.symbol}: экстремумы и поглощённый объём ===")
 L_.append(f"Объём = встречные рыночные сделки в зоне ±{a.band}% у экстремума за {a.before} мин до него.")
@@ -238,7 +238,7 @@ if dn[1]:
 if up[1]:
     L_.append(f"📈 Крупнейший рост: {up[0]:+.2f}% с {kst(up[1])} ({price_at(up[1]):,.0f}) до {kst(up[2])} ({price_at(up[2]):,.0f})")
 
-# проверка самой гипотезы: экстремумы с большим поглощением vs обычные
+# test of the hypothesis itself: extremes with large absorption vs ordinary ones
 big = [r for r in rows if r["x"] >= 2]
 normal = [r for r in rows if r["x"] < 2]
 L_.append("\n=== Проверка гипотезы ===")
@@ -258,7 +258,7 @@ L_.append("   смотреть нужно на РАЗНИЦУ между бол�
 text = "\n".join(L_)
 print(text)
 
-# ---------- график ----------
+# ---------- chart ----------
 iso = lambda ts: datetime.fromtimestamp(ts, KST).strftime("%Y-%m-%dT%H:%M:%S")
 vis = [m for m in mins if t_start.timestamp() - 3600 <= m <= t_load_end.timestamp()]
 traces = [{"x": [iso(m) for m in vis], "y": [bars[m][3] for m in vis], "name": "цена", "line": {"width": 1, "color": "#888"}}]

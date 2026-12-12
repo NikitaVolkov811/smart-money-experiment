@@ -1,17 +1,17 @@
 """
-Тест 4: вход сразу на пробое BOS — проверка на монетах, которых не было в бэктестах.
+Test 4: entry right on the BOS break, checked on coins that were not in the backtests.
 
-ЗАЧЕМ: на BTC/ETH/SOL «вход сразу на пробое BOS» дважды дал около +0.07R. Но оба раза на тех же
-данных, на которых мы перебирали варианты, — это может быть везением. Честная проверка — на
-BNB, XRP, DOGE: на них ничего не подбиралось.
+WHY: on BTC/ETH/SOL "entry right on the BOS break" twice gave about +0.07R. But both times on the
+same data where variants were searched, so it may be luck. The honest check is on
+BNB, XRP, DOGE: nothing was tuned on them.
 
-ПРАВИЛА — те же, ничего не меняем: часовой график, пробой по закрытию часа, вход по цене закрытия
-этого часа, стоп за откатом перед пробоем, цель 2R, безубыток на 1R, выход через 48 ч, комиссия 0.11%.
+RULES are the same, nothing changes: 1h chart, break on the hourly close, entry at that
+hour's close, stop behind the pullback before the break, 2R target, breakeven at 1R, exit after 48 h, 0.11% fee.
 
-УСПЕХ (записан в журнал до запуска): в среднем > 0R, в плюсе в R в обеих половинах года
-и лучше случайных входов с такими же стопами.
+SUCCESS (written in the journal before the run): mean > 0R, positive in R in both halves of the year
+and better than random entries with the same stops.
 
-    python research/bos_now_test.py                                   # BNB, XRP, DOGE за год
+    python research/bos_now_test.py                                   # BNB, XRP, DOGE over one year
 """
 import sys
 

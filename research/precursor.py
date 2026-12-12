@@ -1,22 +1,22 @@
 """
-Были ли следы «умных денег» ПЕРЕД крупными движениями?
+Were there footprints of "smart money" BEFORE large moves?
 
-Для каждого резкого движения (по умолчанию ≥ 2.5% за час) смотрим окно ДО его начала
-(с зазором 15 мин, чтобы не захватить само начало) и считаем два признака:
+For each sharp move (by default ≥ 2.5% within an hour) we look at the window BEFORE it starts
+(with a 15 min gap so as not to include the start itself) and compute two features:
 
-  1. Поток   — сколько купили по рынку минус продали, в «сигмах» относительно обычного.
-               Гипотеза: кто знает заранее, тот покупает/продаёт до движения.
-  2. Скрытый игрок (поглощение) — поток сильный, а цена стоит на месте.
-               Сильные покупки без роста = кто-то скрыто продаёт → жди падения.
+  1. Flow   — market buys minus market sells, in "sigmas" relative to normal.
+               Hypothesis: whoever knows in advance buys/sells before the move.
+  2. Hidden player (absorption) — strong flow while the price stands still.
+               Strong buying without a rise = someone is quietly selling → expect a drop.
 
-Потом сравниваем: угадывают ли эти признаки направление движения чаще, чем в случайные
-моменты (там угадывание ≈ 50%). Отдельно — движения, начавшиеся во время плановых новостей
-США (8:30 / 10:00 / 14:00 по Нью-Йорку в будни), и все остальные.
+Then we compare: do these features guess the move direction more often than at random
+moments (where guessing ≈ 50%)? Separately: moves that started during scheduled US news
+(8:30 / 10:00 / 14:00 New York time on weekdays), and all the others.
 
-    python research/precursor.py                         # BTC и ETH, последние 60 дней, фьючерсы Binance
+    python research/precursor.py                         # BTC and ETH, last 60 days, Binance futures
     python research/precursor.py --symbols BTCUSDT,ETHUSDT,SOLUSDT --days 90 --move 3
 
-Данные: минутные свечи data.binance.vision (маленькие файлы, папка history/klines).
+Data: 1-minute candles from data.binance.vision (small files, folder history/klines).
 """
 import argparse
 import csv
@@ -42,7 +42,7 @@ ap.add_argument("--cache", default=os.path.join("history", "klines"))
 a = ap.parse_args()
 
 end_day = (datetime.strptime(a.end, "%Y-%m-%d") if a.end else datetime.now(timezone.utc).replace(tzinfo=None) - timedelta(days=2)).date()
-days = [(end_day - timedelta(days=i)).isoformat() for i in range(a.days + 8)][::-1]   # +7 дней на «обычный» уровень
+days = [(end_day - timedelta(days=i)).isoformat() for i in range(a.days + 8)][::-1]   # +7 days for the "normal" level
 
 
 def fetch(sym, day):
@@ -69,9 +69,9 @@ def fetch(sym, day):
     return out
 
 
-# ---------- плановые новости США ----------
+# ---------- scheduled US news ----------
 def us_offset(d):
-    """Часов от UTC до Нью-Йорка: -4 летом (2-е вс марта — 1-е вс ноября), иначе -5."""
+    """Hours from UTC to New York: -4 in summer (2nd Sunday of March – 1st Sunday of November), otherwise -5."""
     y = d.year
     mar = datetime(y, 3, 8, tzinfo=timezone.utc); mar += timedelta(days=(6 - mar.weekday()) % 7)
     nov = datetime(y, 11, 1, tzinfo=timezone.utc); nov += timedelta(days=(6 - nov.weekday()) % 7)
@@ -107,11 +107,11 @@ for sym in [s.strip().upper() for s in a.symbols.split(",") if s.strip()]:
     for f in F:
         cumF.append(cumF[-1] + f)
 
-    def flow(i0, i1):            # сумма потока по минутам [i0, i1)
+    def flow(i0, i1):            # sum of flow over minutes [i0, i1)
         return cumF[i1] - cumF[i0]
 
     def features(i):
-        """Признаки окна [i-gap-pre, i-gap), нормированные по 7 дням до него."""
+        """Features of the window [i-gap-pre, i-gap), normalized by the 7 days before it."""
         e = i - a.gap; s = e - a.pre
         if s - 7 * 1440 < 0:
             return None
@@ -121,13 +121,13 @@ for sym in [s.strip().upper() for s in a.symbols.split(",") if s.strip()]:
         for k in range(s - 7 * 1440, s - a.pre, a.pre // 2):
             hist_f.append(flow(k, k + a.pre)); hist_c.append((C[k + a.pre - 1] - C[k]) / C[k] * 100)
         zf, zc = z(fl, hist_f), z(ch, hist_c)
-        return zf, zc, zf - zc          # поглощение: поток сильнее, чем сдвинулась цена
+        return zf, zc, zf - zc          # absorption: flow is stronger than the price moved
 
     def fwd(i):
         j = min(n - 1, i + a.horizon)
         return (C[j] - C[i]) / C[i] * 100
 
-    # резкие движения: ход за horizon мин ≥ move; из каждой группы берём точку с максимальным ходом
+    # sharp moves: change over horizon min ≥ move; from each cluster take the point with the largest move
     cand, i = [], 7 * 1440 + a.pre + a.gap
     while i < n - a.horizon:
         mv = fwd(i)
@@ -138,14 +138,14 @@ for sym in [s.strip().upper() for s in a.symbols.split(",") if s.strip()]:
                     best = j
                 j += 1
             cand.append(best)
-            i = best + 6 * 60            # следующее событие не раньше чем через 6 ч
+            i = best + 6 * 60            # the next event no earlier than 6 h later
         else:
             i += 1
     for i in cand:
         ft = features(i)
         if ft:
             results.append({"sym": sym, "t": T[i], "move": fwd(i), "sched": scheduled(T[i]), "zf": ft[0], "zc": ft[1], "abs": ft[2]})
-    # контроль: случайные моменты
+    # control: random moments
     rnd = random.Random(42)
     for _ in range(max(300, len(cand) * 30)):
         i = rnd.randrange(7 * 1440 + a.pre + a.gap, n - a.horizon)
@@ -153,8 +153,8 @@ for sym in [s.strip().upper() for s in a.symbols.split(",") if s.strip()]:
         if ft:
             controls.append({"move": fwd(i), "zf": ft[0], "zc": ft[1], "abs": ft[2]})
     print(f"  резких движений ≥{a.move}% за {a.horizon} мин: {len(cand)}")
-    # ОБРАТНАЯ проверка: каждый раз, когда поток необычно сильный, — что было дальше?
-    # Сигнал считается по окну, которое заканчивается СЕЙЧАС, вход — сейчас (как в реальной торговле).
+    # REVERSE check: every time flow is unusually strong, what happened next?
+    # The signal uses a window that ends NOW, entry is now (as in real trading).
     i, last = 7 * 1440 + a.pre + 1, -10 ** 9
     while i < n - a.horizon:
         s0 = i - a.pre
@@ -172,11 +172,11 @@ if not results:
     raise SystemExit("Резких движений не найдено — уменьши --move или увеличь --days.")
 
 
-def hit_flow(r):      # поток до движения в ту же сторону, что движение
+def hit_flow(r):      # flow before the move in the same direction as the move
     return (r["zf"] > 0) == (r["move"] > 0)
 
 
-def hit_abs(r):       # скрытый продавец (abs>0) → падение; скрытый покупатель (abs<0) → рост
+def hit_abs(r):       # hidden seller (abs>0) → drop; hidden buyer (abs<0) → rise
     return (r["abs"] < 0) == (r["move"] > 0)
 
 
@@ -184,7 +184,7 @@ def pct(xs):
     return sum(xs) / len(xs) * 100 if xs else float("nan")
 
 
-def binom_p(k, n):    # вероятность получить ≥k угадываний из n при честной монетке (двусторонняя)
+def binom_p(k, n):    # probability of getting ≥k hits out of n with a fair coin (two-sided)
     if n == 0:
         return 1.0
     m = max(k, n - k)
@@ -205,12 +205,12 @@ groups = [("Все резкие движения", results),
           ("  — во время плановых новостей", [r for r in results if r["sched"]]),
           ("  — все остальные", [r for r in results if not r["sched"]]),
           ("  — только с сильным признаком (|σ| ≥ 2)", None)]
-# одно и то же событие на BTC и ETH — это один случай, а не два
+# the same event on BTC and ETH is one case, not two
 uniq, seen = [], []
 for r in sorted(results, key=lambda r: (r["t"], r["sym"] != "BTCUSDT")):
     if not any(abs(r["t"] - t) <= 1800 for t in seen):
         uniq.append(r); seen.append(r["t"])
-# «тихо до движения»: цена в окне почти не двигалась — значит, это не продолжение уже идущего обвала
+# "quiet before the move": price barely moved in the window, so it is not the continuation of an ongoing crash
 calm = [r for r in uniq if not r["sched"] and abs(r["zc"]) < 1]
 groups += [("Уникальные события (BTC+ETH в одну минуту = 1)", uniq),
            ("  — неплановые, и до движения было ТИХО (цена < 1σ)", calm)]
@@ -229,7 +229,7 @@ for name, g in groups:
           f"скрытый игрок {ka}/{len(g)} = {pct([hit_abs(r) for r in g]):.0f}% (p={binom_p(ka, len(g)):.2f})")
 cf = pct([hit_flow(r) for r in controls]); ca = pct([hit_abs(r) for r in controls])
 print(f"Случайные моменты (n={len(controls)}): поток {cf:.0f}% · скрытый игрок {ca:.0f}%  ← это планка")
-# ---------- обратная проверка ----------
+# ---------- reverse check ----------
 print(f"\n=== Обратная проверка: если поток необычно сильный — стоит ли идти за ним? ===")
 print(f"Каждые 15 мин считаем поток за последние {a.pre} мин. Сигнал: |σ| ≥ 2 (не чаще раза в {a.horizon} мин).")
 print(f"Вход сразу, выход через {a.horizon} мин, комиссия 0.11% вычтена.\n")

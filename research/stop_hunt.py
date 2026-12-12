@@ -1,20 +1,20 @@
 """
-Тест 2: «охота за стопами».
+Test 2: "stop hunting".
 
-ВОПРОС: стопы SMC-сделок стоят в очевидных местах (за откатом перед пробоем).
-Если их выбивают прицельно, то после выбитого стопа цена должна чаще, чем обычно,
-разворачиваться и всё-таки доходить до цели сделки.
+QUESTION: SMC stops sit at obvious places (behind the pullback before the break).
+If they are hit deliberately, then after a stop-out the price should more often than usual
+turn around and still reach the trade target.
 
-КАК ПРОВЕРЯЕМ (правила записаны в журнал до запуска):
-  • Берём сделки стратегии (те же, что в smc_backtest.py), закрытые по исходному стопу.
-  • Смотрим следующие 48 часов после стопа (со следующего часа — честно, без знания,
-    что было внутри часа): дошла ли цена до цели сделки (2R) и вернулась ли к цене входа.
-  • Контроль: случайные входы со стопами такого же размера, тоже выбитые по стопу,
-    с тем же замером. У случайного стопа нет «очевидного уровня», поэтому охотиться за ним некому.
-  • Успех теста — после выбитого стопа SMC цена доходит до цели заметно чаще, чем у контроля
-    (разница больше погрешности).
+HOW IT IS TESTED (rules written in the journal before the run):
+  • Take the strategy's trades (the same as in smc_backtest.py) closed at the original stop.
+  • Look at the next 48 hours after the stop (from the next hour, honestly, without knowing
+    what happened inside the hour): did the price reach the trade target (2R) and did it return to the entry price.
+  • Control: random entries with stops of the same size, also stopped out,
+    with the same measurement. A random stop has no "obvious level", so nobody hunts it.
+  • The test succeeds if after an SMC stop-out the price reaches the target noticeably more often than for the control
+    (difference larger than the error).
 
-    python research/stop_hunt.py                       # BTC, ETH, SOL за год (данные из того же кеша)
+    python research/stop_hunt.py                       # BTC, ETH, SOL over one year (data from the same cache)
     python research/stop_hunt.py --symbols BTCUSDT --days 180
 """
 import math
@@ -24,16 +24,16 @@ import statistics
 import smc_backtest as sb
 
 a = sb.a
-AFTER = 48          # сколько часов смотрим после стопа
+AFTER = 48          # how many hours to look after the stop
 
 
 def after_stop(bars, j, d, entry, stop):
-    """Что было после стопа в баре j: (дошла до цели, вернулась ко входу, «спаслась бы» стопом на 0.25R дальше)."""
+    """What happened after the stop in bar j: (reached target, returned to entry, would have been "saved" by a stop 0.25R further)."""
     risk = abs(entry - stop)
     target = entry + d * a.target * risk
     end = min(len(bars), j + 1 + AFTER)
     hit_target = back_to_entry = False
-    worst = abs(bars[j][3] - stop) if d > 0 else abs(bars[j][2] - stop)   # насколько ушли за стоп в баре стопа
+    worst = abs(bars[j][3] - stop) if d > 0 else abs(bars[j][2] - stop)   # how far beyond the stop the price went in the stop bar
     worst_before_target = None
     for k in range(j + 1, end):
         _, o, hi, lo, c = bars[k]

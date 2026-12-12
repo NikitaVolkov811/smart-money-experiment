@@ -1,33 +1,33 @@
 """
-Тест 6: фильтры SMC — по одному против контроля.
+Test 6: SMC filters, one at a time against a control.
 
-Стратегия та же, что в боте: BOS/CHoCH, 1 ч, вход на ретесте, цель 2R, безубыток на 1R, 48 ч.
-Фильтр не меняет правила входа — он только оставляет часть сделок. Поэтому честный вопрос:
-сделки С признаком лучше, чем сделки БЕЗ него?
+Same strategy as in the bot: BOS/CHoCH, 1h, entry on the retest, 2R target, breakeven at 1R, 48 h.
+A filter does not change the entry rules, it only keeps part of the trades. So the honest question is:
+are trades WITH the feature better than trades WITHOUT it?
 
-ФИЛЬТРЫ (определения записаны в журнал до запуска, менять нельзя):
-  sweep    — снятие ликвидности: откат перед пробоем зашёл за предыдущую впадину/вершину.
-  strength — сильный пробой: свеча пробоя по размаху ≥ 1.5 медианы 24 предыдущих часов,
-             тело ≥ 60% размаха и в сторону пробоя.
-  fvg      — имбаланс: у свечи пробоя (или предыдущей) есть разрыв со свечой за две до неё.
+FILTERS (definitions written in the journal before the run, must not be changed):
+  sweep    — liquidity sweep: the pullback before the break went beyond the previous swing low/high.
+  strength — strong breakout: the breakout candle's range ≥ 1.5× the median of the previous 24 hours,
+             body ≥ 60% of the range and in the break direction.
+  fvg      — imbalance: the breakout candle (or the one before) has a gap with the candle two bars earlier.
 
-ВАЖНО: признаки связаны с размером стопа (у «снятия ликвидности» откат глубже → стоп дальше).
-А от размера стопа результат зависит и сам по себе: комиссия в R меньше, правило «сначала стоп»
-реже срабатывает. На случайном рынке это даёт ложный «плюс» фильтру. Поэтому каждую группу
-сравниваем со СВОИМ контролем — случайными входами с такими же стопами, — и смотрим на
-«преимущество» = результат группы − результат её контроля.
+IMPORTANT: the features are linked to stop size (a "liquidity sweep" means a deeper pullback → a wider stop).
+And the result depends on stop size by itself: the fee is smaller in R, the "stop first" rule
+triggers less often. On a random market this gives a filter a false "plus". So each group
+is compared with ITS OWN control, random entries with the same stops, and we look at
+"edge" = group result − its control result.
 
-УСПЕХ (один и тот же для всех трёх):
-  преимущество сделок с признаком больше, чем у сделок без него, в обеих половинах года,
-  и разница больше погрешности с поправкой на три попытки (интервал 98.3% вместо 95%).
-  Тогда — проверка на чистых данных (BNB/XRP/DOGE и прошлый год), только после этого — в бота.
+SUCCESS (the same for all three):
+  the edge of trades with the feature is larger than of trades without it, in both halves of the year,
+  and the difference exceeds the error corrected for three attempts (98.3% interval instead of 95%).
+  Then a check on clean data (BNB/XRP/DOGE and the previous year), and only after that into the bot.
 
-R и % — после комиссии.
+R and % are after fees.
 
     python research/filters_test.py --filter sweep
     python research/filters_test.py --filter strength
     python research/filters_test.py --filter fvg
-    python research/filters_test.py --filter sweep --symbols BNBUSDT,XRPUSDT,DOGEUSDT      # проверка на чистых данных
+    python research/filters_test.py --filter sweep --symbols BNBUSDT,XRPUSDT,DOGEUSDT      # check on clean data
 """
 import argparse
 import math
@@ -42,7 +42,7 @@ sys.argv = [sys.argv[0]] + rest
 import smc_backtest as sb
 
 a = sb.a
-Z = 2.39          # 98.3% — поправка на три фильтра (Бонферрони: 5% / 3)
+Z = 2.39          # 98.3% — correction for three filters (Bonferroni: 5% / 3)
 NAMES = {"sweep": "снятие ликвидности", "strength": "сильный пробой", "fvg": "имбаланс (FVG)"}
 
 
@@ -84,7 +84,7 @@ def main():
             if g:
                 c = sb.control(sym, bars, [x["risk_pct"] for x in g], len(g) * 20)
                 (ctrl_yes if grp else ctrl_no).extend(c)
-                for x in g:                       # контроль той же монеты и тех же стопов
+                for x in g:                       # control on the same coin with the same stops
                     x["ctrl"] = statistics.mean(y["r"] for y in c)
         trades += t
         print(f"  сделок: {len(t)}, с признаком «{NAMES[key]}»: {sum(x['feat'][key] for x in t)}")
@@ -105,7 +105,7 @@ def main():
     print(r_line("\nКонтроль для сделок с признаком (случайные, те же стопы)", ctrl_yes))
     print(r_line("Контроль для сделок без признака", ctrl_no))
 
-    edge = lambda g: [{"r": x["r"] - x["ctrl"]} for x in g]     # результат минус свой контроль
+    edge = lambda g: [{"r": x["r"] - x["ctrl"]} for x in g]     # result minus its own control
     ey, en = edge(yes), edge(no)
     print(f"\nПреимущество над своим контролем: с признаком {stats(ey)[0]:+.2f}R, без признака {stats(en)[0]:+.2f}R")
     d, m = diff(ey, en)

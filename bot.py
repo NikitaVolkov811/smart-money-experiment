@@ -1,27 +1,27 @@
 """
-Whale Bot v3 — эксперимент «Можно ли отследить умные деньги по крупному объёму?»
+Whale Bot v3 — experiment "Can smart money be tracked through large volume?"
 
-ГИПОТЕЗА
-  Когда на рынке появляется крупный объём, цена чаще идёт в его сторону,
-  чем при случайном входе, и это перекрывает комиссию.
+HYPOTHESIS
+  When large volume appears in the market, the price moves its way more often
+  than after a random entry, and enough to cover fees.
 
-ДВА ТИПА СИГНАЛОВ
-  🧱 Заявка  — крупный лимитный ордер в стакане (НАМЕРЕНИЕ, может быть обманкой).
-  💥 Сделка  — крупная покупка/продажа по рынку (РЕАЛЬНЫЕ деньги уже вошли).
+TWO SIGNAL TYPES
+  🧱 Order  — a large limit order in the book (an INTENTION, may be a fake).
+  💥 Trade  — a large market buy/sell (REAL money has already gone in).
 
-КАК ПРОВЕРЯЕМ (без денег)
-  На каждый сигнал — виртуальная позиция в сторону крупного игрока:
-    крупный покупатель → виртуальная покупка, крупный продавец → виртуальная продажа.
-  Результат замеряем через 5, 15 и 60 минут.
-  Для сравнения — «монетка»: случайные входы в случайные моменты.
+HOW IT IS TESTED (no money)
+  Each signal opens a virtual position in the large player's direction:
+    large buyer → virtual buy, large seller → virtual sell.
+  The result is measured after 5, 15 and 60 minutes.
+  For comparison, a "coin flip": random entries at random moments.
 
-ВЕРДИКТ (по каждому типу сигнала, после 100+ сигналов)
-  ✅ умные деньги видны     — средний результат после комиссии > 0 с запасом (95%)
-  🔄 работает наоборот      — выгоднее идти ПРОТИВ крупного объёма
-  ❌ не отличается от монетки
-  ⏳ мало данных
+VERDICT (per signal type, after 100+ signals)
+  ✅ smart money is visible — mean result after fees > 0 with a margin (95%)
+  🔄 works the other way    — better to go AGAINST large volume
+  ❌ no different from a coin flip
+  ⏳ not enough data
 
-Журнал: data/signals.csv, data/baseline.csv.
+Journal: data/signals.csv, data/baseline.csv.
 """
 
 import asyncio
@@ -41,18 +41,18 @@ import aiohttp
 import smc_live
 
 
-# ================= настройки =================
+# ================= settings =================
 def load_dotenv(path=".env"):
     if not os.path.exists(path):
         return False
     vals = {}
     for line in open(path, encoding="utf-8-sig"):
-        line = line.split("#", 1)[0].strip()   # убираем комментарии
+        line = line.split("#", 1)[0].strip()   # strip comments
         if "=" in line:
             k, v = line.split("=", 1)
-            vals[k.strip()] = v.strip().strip('"').strip("'")   # если ключ повторяется — побеждает последний
+            vals[k.strip()] = v.strip().strip('"').strip("'")   # if a key repeats, the last one wins
     for k, v in vals.items():
-        os.environ[k] = v   # .env важнее переменных терминала (VS Code может подставлять старые)
+        os.environ[k] = v   # .env overrides terminal variables (VS Code may inject stale ones)
     return True
 
 ENV_FOUND = load_dotenv()
@@ -65,13 +65,13 @@ DEPTH = int(E("DEPTH", "200"))
 SYMBOLS_RAW = E("SYMBOLS", "BTCUSDT:3000000:500000,ETHUSDT:1500000:300000,NVDAUSDT:500000:100000")
 WALL_MULT = float(E("WALL_MULT", "10"))
 WALL_ZONE_PCT = float(E("WALL_ZONE_PCT", "1.5"))
-WALL_MIN_DIST_PCT = float(E("WALL_MIN_DIST_PCT", "0.1"))   # ближе к цене — это не стена, а обычная покупка/продажа
+WALL_MIN_DIST_PCT = float(E("WALL_MIN_DIST_PCT", "0.1"))   # closer to the price it is not a wall, just an ordinary buy/sell
 TOUCH_PCT = float(E("TOUCH_PCT", "0.05"))
 GONE_SHARE = float(E("GONE_SHARE", "0.3"))
 WALL_COOLDOWN = float(E("WALL_COOLDOWN_MIN", "30")) * 60
-TRADE_COOLDOWN = float(E("TRADE_COOLDOWN_SEC", "60"))         # ордера с паузой меньше этой = одна серия
-WALL_MIN_LIFE = float(E("WALL_MIN_LIFE_SEC", "45"))           # заявка — стена, только если простояла столько
-ALERT_SERIES = E("ALERT_SERIES", "0") == "1"                   # сообщать о каждом ордере внутри серии
+TRADE_COOLDOWN = float(E("TRADE_COOLDOWN_SEC", "60"))         # orders with a shorter gap than this = one series
+WALL_MIN_LIFE = float(E("WALL_MIN_LIFE_SEC", "45"))           # an order counts as a wall only after standing this long
+ALERT_SERIES = E("ALERT_SERIES", "0") == "1"                   # report every order inside a series
 HORIZONS = [int(x) for x in E("HORIZONS_MIN", "5,15,60").split(",")]
 MAIN_H = int(E("MAIN_HORIZON_MIN", "15"))
 FEE_PCT = float(E("FEE_PCT", "0.11"))
@@ -82,10 +82,10 @@ ALERT_WALLS = E("ALERT_WALLS", "1") == "1"
 ALERT_TRADES = E("ALERT_TRADES", "1") == "1"
 ALERT_FATE = E("ALERT_FATE", "1") == "1"
 ALERT_RESULTS = E("ALERT_RESULTS", "1") == "1"
-SMART_ENABLED = E("SMART_MONEY_ENABLED", "1") == "1"   # 0 = эксперимент с умными деньгами выключен целиком
-ALERT_INTERIM = E("ALERT_INTERIM", "0") == "1"   # слать промежуточные замеры (5, 15 мин)
-STALE_MIN = float(E("STALE_MIN", "10"))   # цена не менялась столько минут = рынок стоит, замеры на паузе
-MAX_LATE_SEC = 120   # если бот был выключен и пропустил замер дольше этого — позицию выбрасываем
+SMART_ENABLED = E("SMART_MONEY_ENABLED", "1") == "1"   # 0 = the smart money experiment is switched off entirely
+ALERT_INTERIM = E("ALERT_INTERIM", "0") == "1"   # send interim measurements (5, 15 min)
+STALE_MIN = float(E("STALE_MIN", "10"))   # price unchanged for this many minutes = market is frozen, measurements paused
+MAX_LATE_SEC = 120   # if the bot was off and missed a measurement by more than this, the position is discarded
 SUMMARY_HOUR = int(E("SUMMARY_HOUR", "9"))
 TZ = timezone(timedelta(hours=float(E("TZ_OFFSET", "9"))))
 DATA_DIR = E("DATA_DIR", "data")
@@ -109,7 +109,7 @@ STATE_VERSION = 4
 BASE_FIELDS = ["opened", "symbol", "entry", *[f"ret_{h}m" for h in HORIZONS], "us_market_open"]
 
 
-# ================= утилиты =================
+# ================= utilities =================
 def money(x):
     return f"${x/1e6:.2f} млн" if x >= 1e6 else f"${x/1e3:.0f} тыс" if x >= 1e3 else f"${x:.0f}"
 
@@ -121,7 +121,7 @@ def ago(sec):
     return f"{sec // 3600} ч {sec % 3600 // 60} мин" if sec >= 3600 else f"{sec // 60} мин {sec % 60} с"
 
 def us_market_open(ts):
-    """Основная сессия NYSE/Nasdaq: пн–пт 14:30–21:00 UTC (без учёта праздников и летнего времени)."""
+    """NYSE/Nasdaq regular session: Mon–Fri 14:30–21:00 UTC (holidays and daylight saving time ignored)."""
     d = datetime.fromtimestamp(ts, timezone.utc)
     m = d.hour * 60 + d.minute
     return int(d.weekday() < 5 and 14 * 60 + 30 <= m < 21 * 60)
@@ -135,7 +135,7 @@ def append_csv(name, fields, row):
     if os.path.exists(path):
         with open(path, encoding="utf-8") as f:
             header = f.readline().strip().split(",")
-        if header != fields:   # журнал от старой версии — откладываем в сторону, начинаем новый
+        if header != fields:   # journal from an older version: set it aside and start a new one
             old = path.replace(".csv", f"_old_{datetime.now(TZ).strftime('%Y%m%d_%H%M%S')}.csv")
             os.rename(path, old)
             log.info("Старый журнал %s переименован в %s", name, os.path.basename(old))
@@ -154,7 +154,7 @@ def read_csv(name):
         return list(csv.DictReader(f))
 
 
-# ================= стакан =================
+# ================= order book =================
 class OrderBook:
     def __init__(self):
         self.bids, self.asks = {}, {}
@@ -185,15 +185,15 @@ class OrderBook:
         levels = [lv for lv in levels if lv[2] <= WALL_ZONE_PCT]
         if len(levels) < 5:
             return None
-        med = statistics.median(u for u, _, _ in levels)          # «обычная заявка» по всей зоне
-        far = [lv for lv in levels if lv[2] >= WALL_MIN_DIST_PCT]  # стеной может быть только уровень в стороне от цены
+        med = statistics.median(u for u, _, _ in levels)          # "typical order" across the whole zone
+        far = [lv for lv in levels if lv[2] >= WALL_MIN_DIST_PCT]  # only a level away from the price can be a wall
         if not far:
             return None
         top_usd, top_p, _ = max(far)
         return top_p, top_usd, (top_usd / med if med else 0)
 
 
-# ================= сигнал = виртуальная позиция =================
+# ================= signal = virtual position =================
 class Signal:
     def __init__(self, sym, typ, direction, usd_, price, entry, t, mult=0.0):
         self.sym, self.type, self.dir = sym, typ, direction        # type: wall/trade; dir: buy/sell
@@ -269,7 +269,7 @@ def load_open():
         return [], []
 
 
-# ================= итоги эксперимента =================
+# ================= experiment results =================
 GROUPS = [
     ("🪙 Крипта", lambda r: r["symbol"] not in STOCKS),
     ("📈 Акции — биржа США открыта", lambda r: r["symbol"] in STOCKS and r["us_market_open"] == "1"),
@@ -299,7 +299,7 @@ def verdict(rets, coin):
 
 
 def _norm(rows):
-    """Старые строки без колонки us_market_open (из v2) — досчитываем по времени открытия."""
+    """Old rows without the us_market_open column (from v2): derive it from the entry time."""
     out = []
     for r in rows:
         if r.get("us_market_open") not in ("0", "1"):
@@ -352,7 +352,7 @@ def stats_text():
                 L.append(f"    ⚖️ без учёта тренда: {neutral:+.2f}% (среднее покупок и продаж поровну)")
                 if by["buy"] * by["sell"] < 0 and abs(by["buy"] - by["sell"]) > 0.3:
                     L.append("    ⚠️ одна сторона в плюсе, другая в минусе — это тренд рынка, а не умные деньги")
-            if typ == "trade":   # гипотеза: чем крупнее серия, тем «умнее» деньги
+            if typ == "trade":   # hypothesis: the larger the series, the "smarter" the money
                 for lo, hi, name in ((0, 1e6, "до $1 млн"), (1e6, 5e6, "$1–5 млн"), (5e6, float("inf"), "от $5 млн")):
                     part = [float(x[col]) - FEE_PCT for x in rows if lo <= float(x["usd"]) < hi]
                     if part:
@@ -369,7 +369,7 @@ def stats_text():
     return "\n".join(L)
 
 
-# ================= бот =================
+# ================= bot =================
 class WhaleBot:
     def __init__(self, session, clock=time.time):
         self.s, self.clock = session, clock
@@ -381,12 +381,12 @@ class WhaleBot:
         self.candidates = {}            # (sym, dir, price) -> (first_seen, usd, mult)
         self.smc = smc_live.SMCEngine(self, SYMBOLS) if smc_live.ENABLED else None
         self.last_mid, self.mid_changed, self.stale = {}, {}, set()
-        self.flickers = {}              # сколько «мигающих» заявок отброшено
+        self.flickers = {}              # how many "flickering" orders were discarded
         self.cooldown = {}
         self.last_base = {s: 0 for s in SYMBOLS}
         self.started, self.ws_ok = clock(), False
 
-    # ---------- Telegram / консоль ----------
+    # ---------- Telegram / console ----------
     async def send(self, text):
         if DRY_RUN or not TG_TOKEN:
             print("\n" + re.sub(r"</?b>", "", text) + "\n"); return
@@ -427,7 +427,7 @@ class WhaleBot:
                 log.warning("getUpdates: %s", e)
                 await asyncio.sleep(5)
 
-    # ---------- поток Bybit ----------
+    # ---------- Bybit stream ----------
     def handle(self, m):
         topic = m.get("topic", "")
         if topic.startswith("orderbook."):
@@ -452,7 +452,7 @@ class WhaleBot:
             d = "buy" if side == "Buy" else "sell"
             act = "КУПИЛ" if d == "buy" else "ПРОДАЛ"
             rng = px(lo) if lo == hi else f"{px(lo)}–{px(hi)}"
-            # серия: ордер в ту же сторону вскоре после предыдущего — добавляем к открытому сигналу
+            # series: an order in the same direction soon after the previous one is added to the open signal
             series = next((x for x in self.open if x.type == "trade" and x.sym == sym and x.dir == d
                            and now - x.last_t < TRADE_COOLDOWN), None)
             if series:
@@ -462,7 +462,7 @@ class WhaleBot:
                     await self.send(f"↪️ {sym}: ещё {act} {money(val)} ({rng}) — "
                                     f"серия: {series.orders} ордеров, всего {money(series.usd)}")
                 continue
-            # вход не лучше цены самой сделки: мы видим её только после того, как она прошла
+            # entry no better than the trade price itself: we only see the trade after it has happened
             mid = self.books[sym].mid() or (lo + hi) / 2
             entry = max(mid, hi) if d == "buy" else min(mid, lo)
             self.open.append(Signal(sym, "trade", d, val, (lo + hi) / 2, entry, now))
@@ -508,7 +508,7 @@ class WhaleBot:
             await asyncio.sleep(20)
             await ws.send_json({"op": "ping"})
 
-    # ---------- анализ раз в 2 секунды ----------
+    # ---------- analysis every 2 seconds ----------
     async def tick(self):
         t = self.clock()
         for sym, book in self.books.items():
@@ -526,7 +526,7 @@ class WhaleBot:
             self.save_open(); self.last_save = t
 
     async def is_stale(self, sym, book, mid, t):
-        """Рынок стоит (биржа закрыта / поток завис): цена не меняется или стакан не обновляется."""
+        """Market is frozen (exchange closed / stream stuck): price not changing or the book not updating."""
         if self.last_mid.get(sym) != mid:
             self.last_mid[sym], self.mid_changed[sym] = mid, t
         no_feed = t - getattr(book, "updated", t) > 60
@@ -534,7 +534,7 @@ class WhaleBot:
         stale = no_feed or frozen
         if stale and sym not in self.stale:
             self.stale.add(sym)
-            # позиции, которые застали заморозку, посчитаны бы по «мёртвой» цене — выбрасываем
+            # positions caught by the freeze would be measured at a "dead" price, so they are discarded
             killed = [x for x in self.open if x.sym == sym]
             self.open = [x for x in self.open if x.sym != sym]
             self.bases = [x for x in self.bases if x.sym != sym]
@@ -564,7 +564,7 @@ class WhaleBot:
     async def detect_walls(self, sym, book, mid, t):
         if not SMART_ENABLED:
             return
-        # 1) новые кандидаты: крупнейший уровень в зоне, прошедший пороги
+        # 1) new candidates: the largest level in the zone that passes the thresholds
         for d in ("buy", "sell"):
             b = book.biggest(d)
             if not b:
@@ -578,7 +578,7 @@ class WhaleBot:
             if any(s.type == "wall" and s.sym == sym and s.dir == d and s.price == price for s in self.open):
                 continue
             self.candidates[key] = (t, val, mult)
-        # 2) кандидаты, которые простояли WALL_MIN_LIFE, становятся стенами; мигнувшие — отбрасываются
+        # 2) candidates that stood for WALL_MIN_LIFE become walls; flickering ones are discarded
         for key in [k for k in self.candidates if k[0] == sym]:
             first, val0, mult = self.candidates[key]
             _, d, price = key
@@ -613,7 +613,7 @@ class WhaleBot:
                 await self.check_fate(s, book, mid, t)
             for h in HORIZONS:
                 if h not in s.rets and t - s.t0 >= h * 60:
-                    if t - s.t0 - h * 60 > MAX_LATE_SEC:   # бот был выключен в момент замера — данные неточные
+                    if t - s.t0 - h * 60 > MAX_LATE_SEC:   # the bot was off at measurement time, so the data is inaccurate
                         s.dead = True
                         break
                     s.rets[h] = (mid - s.entry) / s.entry * 100 * s.sign
@@ -694,7 +694,7 @@ class WhaleBot:
                        "us_market_open": us_market_open(b.t0)})
             self.bases.remove(b)
 
-    # ---------- итог эксперимента ----------
+    # ---------- experiment result ----------
     def stats_text(self):
         return stats_text()
 

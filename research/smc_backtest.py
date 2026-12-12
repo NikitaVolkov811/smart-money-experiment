@@ -1,22 +1,22 @@
 """
-Проверка стратегии BOS / CHoCH с входом на ретесте (Smart Money Concepts) на истории.
+Backtest of the BOS / CHoCH strategy with entry on the retest (Smart Money Concepts).
 
-ПРАВИЛА (зафиксированы ДО проверки, не подбирались):
-  • Таймфрейм 1 час (собирается из минутных свечей Binance USDT-M).
-  • Вершина/впадина — свеча, выше/ниже которой нет по SWING свечей с каждой стороны.
-    Подтверждается только через SWING часов → в реальном времени раньше её не видно.
-  • Пробой — ЗАКРЫТИЕ часа за последней подтверждённой вершиной (вверх) или впадиной (вниз).
-    В сторону текущей структуры — BOS (продолжение), против — CHoCH (разворот).
-  • Вход — лимитка на пробитом уровне, если цена вернётся к нему (ретест) в течение RETEST часов
-    и зайдёт за уровень хотя бы на 0.05% (чтобы не считать исполненными «касания»).
-  • Стоп — за последней впадиной (для лонга) / вершиной (для шорта) перед пробоем.
-  • Цель — TARGET × риск. После +1 риска стоп переносится в безубыток. Через MAXHOLD часов — выход по рынку.
-  • Если в одной свече задеты и стоп, и цель — считаем, что сначала стоп (осторожно).
-  • Комиссия 0.11% на сделку.
+RULES (fixed BEFORE testing, not tuned):
+  • 1-hour timeframe (built from Binance USDT-M 1-minute candles).
+  • Swing high/low — a candle with no higher/lower candle for SWING candles on each side.
+    It is confirmed only after SWING hours → in real time it cannot be seen earlier.
+  • Break — an hourly CLOSE beyond the last confirmed swing high (up) or swing low (down).
+    In the direction of the current structure it is a BOS (continuation), against it a CHoCH (reversal).
+  • Entry — a limit order at the broken level, if the price comes back to it (retest) within RETEST hours
+    and goes beyond the level by at least 0.05% (so that mere "touches" do not count as fills).
+  • Stop — behind the last swing low (for a long) / swing high (for a short) before the break.
+  • Target — TARGET × risk. After +1 risk the stop moves to breakeven. After MAXHOLD hours, market exit.
+  • If both stop and target are touched in the same candle, the stop is assumed first (conservative).
+  • Fee 0.11% per trade.
 
-КОНТРОЛЬ: случайные входы в случайное время и направлении с такими же стопами/целями/правилами.
+CONTROL: random entries at random times and directions with the same stops/targets/rules.
 
-    python research/smc_backtest.py                                  # BTC, ETH, SOL за год
+    python research/smc_backtest.py                                  # BTC, ETH, SOL over one year
     python research/smc_backtest.py --symbols BTCUSDT --days 180
 """
 import argparse
@@ -41,13 +41,13 @@ ap.add_argument("--target", type=float, default=2.0)
 ap.add_argument("--maxhold", type=int, default=48)
 ap.add_argument("--fee", type=float, default=0.11)
 ap.add_argument("--cache", default=os.path.join("history", "klines"))
-a = ap.parse_known_args()[0]      # parse_known_args: файл можно импортировать из других скриптов
+a = ap.parse_known_args()[0]      # parse_known_args: the file can be imported from other scripts
 
 end_day = (datetime.strptime(a.end, "%Y-%m-%d") if a.end else datetime.now(timezone.utc).replace(tzinfo=None) - timedelta(days=2)).date()
 days = [(end_day - timedelta(days=i)).isoformat() for i in range(a.days)][::-1]
 
 
-# ---------- данные ----------
+# ---------- data ----------
 def fetch_day(sym, day):
     os.makedirs(a.cache, exist_ok=True)
     path = os.path.join(a.cache, f"{sym}-1m-{day}.zip")
@@ -82,14 +82,14 @@ def hourly(sym):
                 if t < b[5]:
                     b[1], b[5] = o, t
                 b[2] = max(b[2], hi); b[3] = min(b[3], lo)
-                b[4] = c        # минуты идут по порядку внутри файла
+                b[4] = c        # minutes are in order within a file
     bars = [h[k][:5] for k in sorted(h)]
     return bars                  # [t, open, high, low, close]
 
 
-# ---------- сделка ----------
+# ---------- trade ----------
 def simulate(bars, i0, direction, entry, stop, fee=a.fee, mid_bar=True):
-    """Позиция открыта в баре i0 по entry (mid_bar=True — внутри бара, тогда цель в нём не засчитываем). Возвращает (результат %, результат в R, бар выхода, причина)."""
+    """Position opened in bar i0 at entry (mid_bar=True: inside the bar, so the target does not count in it). Returns (result %, result in R, exit bar, reason)."""
     risk = abs(entry - stop)
     target = entry + direction * a.target * risk
     be_trigger = entry + direction * risk
@@ -112,15 +112,15 @@ def simulate(bars, i0, direction, entry, stop, fee=a.fee, mid_bar=True):
     j = min(len(bars) - 1, i0 + a.maxhold)
     exit_p = bars[j][4]
     pct = (exit_p - entry) / entry * 100 * direction - fee
-    return pct, pct / (risk / entry * 100), j, "время"      # R — после комиссии (с 08.12)
+    return pct, pct / (risk / entry * 100), j, "время"      # R is after fees (since 08.12)
 
 
-# ---------- поиск сигналов ----------
-SETUPS = []      # все пробои, включая те, где ретеста не было
+# ---------- signal search ----------
+SETUPS = []      # all breaks, including those without a retest
 
 
 def new_setup(sym, bars, i, d, level, stop, kind):
-    """Пробой найден на закрытии часа i. Заодно считаем, что было бы при входе СРАЗУ на пробое."""
+    """Break found at the close of hour i. Also computes what would happen with an entry RIGHT on the break."""
     c = bars[i][4]
     j24 = min(len(bars) - 1, i + 24)
     st = {"sym": sym, "t": bars[i][0], "kind": kind, "dir": d, "status": "ждёт",
@@ -134,8 +134,8 @@ def new_setup(sym, bars, i, d, level, stop, kind):
 
 
 def htf_trend_series(bars, hours=4):
-    """Тренд старшего таймфрейма (по умолчанию 4 ч) той же логикой структуры: направление последнего пробоя.
-    Возвращает функцию trend_at(t_close_1h) -> +1 / −1 / 0, использующую ТОЛЬКО уже закрытые 4-часовые свечи."""
+    """Higher-timeframe trend (4 h by default) with the same structure logic: the direction of the last break.
+    Returns a function trend_at(t_close_1h) -> +1 / −1 / 0 that uses ONLY already closed 4-hour candles."""
     big = {}
     for t, o, hi, lo, c in bars:
         k = t - t % (hours * 3600)
@@ -146,7 +146,7 @@ def htf_trend_series(bars, hours=4):
             b[2] = max(b[2], hi); b[3] = min(b[3], lo); b[4] = c
     hb = [big[k] for k in sorted(big)]
     S, trend, lh, ll, hbk, lbk = a.swing, 0, None, None, True, True
-    marks = []                                     # (время закрытия 4ч свечи, тренд после неё)
+    marks = []                                     # (close time of the 4h candle, trend after it)
     for i, (t, o, hi, lo, c) in enumerate(hb):
         k = i - S
         if k >= S:
@@ -169,12 +169,12 @@ def htf_trend_series(bars, hours=4):
 
 
 def features(bars, i, d, from_idx, opp_hist):
-    """Признаки пробоя для фильтров (тест 6). Всё видно на закрытии часа i, будущее не используется.
-    sweep    — снятие ликвидности: откат перед пробоем (там, где стоп) зашёл за предыдущую впадину
-               (для лонга) / вершину (для шорта), подтверждённую раньше этого отката.
-    strength — сильный пробой: свеча пробоя по размаху ≥ 1.5 медианы 24 предыдущих часов,
-               тело ≥ 60% размаха и в сторону пробоя.
-    fvg      — имбаланс (FVG): между свечой пробоя (или предыдущей) и свечой за две до неё есть разрыв."""
+    """Breakout features for the filters (test 6). Everything is known at the close of hour i, no future data is used.
+    sweep    — liquidity sweep: the pullback before the break (where the stop is) went beyond the previous swing low
+               (for a long) / swing high (for a short) confirmed before this pullback.
+    strength — strong breakout: the breakout candle's range ≥ 1.5× the median of the previous 24 hours,
+               body ≥ 60% of the range and in the break direction.
+    fvg      — imbalance (FVG): there is a gap between the breakout candle (or the one before) and the candle two bars earlier."""
     seg = range(from_idx, i + 1)
     if d > 0:
         si = min(seg, key=lambda m: bars[m][3]); ext = bars[si][3]
@@ -199,26 +199,26 @@ def features(bars, i, d, from_idx, opp_hist):
 
 
 def track_mfe(p, hi, lo):
-    """Насколько далеко (в R) цена ушла в сторону сделки от пробитого уровня, пока ждём ретест."""
+    """How far (in R) the price moved in the trade direction from the broken level while waiting for the retest."""
     risk = abs(p["level"] - p["stop"])
     move = (hi - p["level"]) if p["dir"] > 0 else (p["level"] - lo)
     p["mfe"] = max(p.get("mfe", 0.0), move / risk)
 
 
 def backtest(sym, bars, htf=None, cancel_r=None):
-    """htf — функция тренда старшего таймфрейма; если задана, берём только сетапы по его направлению.
-    cancel_r — снимать сетап, если до ретеста цена ушла в сторону сделки на столько R (тест 3)."""
+    """htf — higher-timeframe trend function; if given, only setups in its direction are taken.
+    cancel_r — remove the setup if before the retest the price moved this many R in the trade direction (test 3)."""
     S = a.swing
     trades = []
-    last_high = last_low = None          # (индекс, цена) последней подтверждённой вершины/впадины
+    last_high = last_low = None          # (index, price) of the last confirmed swing high/low
     high_broken = low_broken = True
-    trend = 0                            # +1 вверх, −1 вниз, 0 неизвестно
-    pending = None                       # ждём ретест: dict
+    trend = 0                            # +1 up, −1 down, 0 unknown
+    pending = None                       # waiting for a retest: dict
     busy_until = -1
-    highs_hist, lows_hist = [], []       # все подтверждённые вершины/впадины (для фильтра «снятие ликвидности»)
+    highs_hist, lows_hist = [], []       # all confirmed swing highs/lows (for the "liquidity sweep" filter)
     for i in range(len(bars)):
         t, o, hi, lo, c = bars[i]
-        # 1) подтверждаем экстремум, который был S баров назад (только сейчас он виден)
+        # 1) confirm the extreme from S bars ago (only now is it visible)
         k = i - S
         if k >= S:
             hk, lk = bars[k][2], bars[k][3]
@@ -228,12 +228,12 @@ def backtest(sym, bars, htf=None, cancel_r=None):
             if all(lk < bars[m][3] for m in range(k - S, k + S + 1) if m != k):
                 last_low, low_broken = (k, lk), False
                 lows_hist.append((k, lk))
-        # 2) ждём ретест уже найденного пробоя
+        # 2) wait for the retest of an already found break
         if pending and i > pending["i"]:
             d, lvl = pending["dir"], pending["level"]
             if i - pending["i"] > a.retest or (c < pending["stop"] if d > 0 else c > pending["stop"]):
                 pending["setup"]["status"] = "без ретеста" if i - pending["i"] > a.retest else "сломан до ретеста"
-                pending = None                      # не дождались или сетап сломан
+                pending = None                      # no retest in time, or the setup broke
             elif (lo <= lvl * (1 - 0.0005)) if d > 0 else (hi >= lvl * (1 + 0.0005)):
                 if i > busy_until:
                     pct, r, j, why = simulate(bars, i, d, lvl, pending["stop"])
@@ -250,12 +250,12 @@ def backtest(sym, bars, htf=None, cancel_r=None):
                 if cancel_r is not None and pending["mfe"] >= cancel_r:
                     pending["setup"]["status"] = "устарел"
                     pending = None
-        # 3) пробой по закрытию часа
+        # 3) break on the hourly close
         if last_high and not high_broken and c > last_high[1]:
             high_broken = True
             kind = "BOS" if trend >= 0 else "CHoCH"
             trend = 1
-            stop = min(b[3] for b in bars[last_high[0]:i + 1])      # откат (HL) между вершиной и пробоем
+            stop = min(b[3] for b in bars[last_high[0]:i + 1])      # pullback (HL) between the swing high and the break
             risk = (last_high[1] - stop) / last_high[1] * 100
             if 0.2 <= risk <= 5 and (htf is None or htf(t + 3600) == 1):
                 if pending:
@@ -285,7 +285,7 @@ def backtest(sym, bars, htf=None, cancel_r=None):
 
 
 def control(sym, bars, risks, n, htf=None):
-    """Случайные входы. С htf — только в сторону тренда старшего таймфрейма (проверяет, не в фильтре ли всё дело)."""
+    """Random entries. With htf, only in the direction of the higher-timeframe trend (checks whether the filter alone explains it)."""
     rnd = random.Random(7)
     out = []
     while len(out) < n:
@@ -333,7 +333,7 @@ def main():
         saved = list(SETUPS)
         htf = htf_trend_series(bars, 4)
         ftr = backtest(sym, bars, htf)
-        SETUPS[:] = saved                      # разбор «ретест/сразу» — по версии без фильтра
+        SETUPS[:] = saved                      # the "retest vs immediate" breakdown uses the unfiltered version
         print(f"  с фильтром тренда 4 ч: сделок {len(ftr)}")
         f_trades += ftr
         if ftr:
@@ -363,7 +363,7 @@ def main():
     print(f"Стратегия лучше случайных входов на {diff:+.3f}% за сделку "
           f"(контроль тоже в минусе: комиссия + осторожное правило «сначала стоп»)")
 
-    # ---------- фильтр старшего таймфрейма ----------
+    # ---------- higher-timeframe filter ----------
     print("\n=== С фильтром тренда 4 ч: лонги только при восходящей структуре 4 ч, шорты — при нисходящей ===\n")
     if f_trades:
         f_trades.sort(key=lambda x: x["t"])
@@ -385,7 +385,7 @@ def main():
     else:
         print("Сделок с фильтром нет.")
 
-    # ---------- разбор: виноват ли вход на ретесте ----------
+    # ---------- breakdown: is the retest entry to blame ----------
     print("\n=== Вход на ретесте или сразу на пробое? ===")
     print("Обе версии считаются честно (без знания будущего): та же логика стопа, цели и безубытка.\n")
     for kind in ("BOS", "CHoCH"):

@@ -1,12 +1,12 @@
 """
-Разведка журнала: где результат хоть чем-то отличается от монетки?
+Journal exploration: where does the result differ from a coin flip at all?
 
-    python research/explore.py              # весь журнал data/signals.csv
+    python research/explore.py              # the whole journal data/signals.csv
     python research/explore.py --from 2026-12-05 --to 2026-12-06
 
-ВАЖНО: это ПОИСК идей, а не доказательство. Из десятков срезов пара
-обязательно окажется «в плюсе» случайно. Найденную идею проверяем
-только на НОВЫХ днях, которые здесь не участвовали.
+IMPORTANT: this is a SEARCH for ideas, not proof. Out of dozens of slices a couple
+will be "positive" by chance. A found idea is tested only on NEW days
+that did not take part here.
 """
 import argparse
 import csv

@@ -1,17 +1,17 @@
 """
-Тест 3: отмена устаревшего сетапа.
+Test 3: cancelling a stale setup.
 
-ВОПРОС: если после пробоя цена убежала в сторону сделки далеко, а потом всё-таки вернулась
-к уровню (ретест), — не входим ли мы по «старому» уровню, который рынок уже забыл?
+QUESTION: if after a break the price ran far in the trade direction and then still came back
+to the level (retest), are we entering on an "old" level the market has already forgotten?
 
-ПРАВИЛО (записано в журнал до запуска): сетап снимается, если до ретеста цена ушла
-в сторону сделки от пробитого уровня на 1R (основной вариант) или до цели 2R (запасной).
-R — расстояние от уровня до стопа. Считается и свеча пробоя.
+RULE (written in the journal before the run): the setup is removed if before the retest the price
+moved from the broken level in the trade direction by 1R (main variant) or to the 2R target (backup).
+R is the distance from the level to the stop. The breakout candle counts too.
 
-УСПЕХ: отменённые сетапы в среднем хуже остальных (в минусе в R),
-и без них итог лучше в обеих половинах года.
+SUCCESS: cancelled setups are on average worse than the rest (negative in R),
+and without them the total is better in both halves of the year.
 
-    python research/stale_test.py                       # BTC, ETH, SOL за год (данные из того же кеша)
+    python research/stale_test.py                       # BTC, ETH, SOL over one year (data from the same cache)
 """
 import math
 import statistics
@@ -19,7 +19,7 @@ import statistics
 import smc_backtest as sb
 
 a = sb.a
-VARIANTS = (1.0, 2.0)          # 1R — основной, 2R — запасной
+VARIANTS = (1.0, 2.0)          # 1R is the main variant, 2R the backup
 
 
 def mean_ci(xs):

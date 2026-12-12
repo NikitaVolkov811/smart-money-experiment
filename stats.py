@@ -1,6 +1,6 @@
 """
-Итоги эксперимента в терминале. Можно запускать в любой момент,
-даже пока бот работает (во втором терминале):
+Experiment results in the terminal. Can be run at any time,
+even while the bot is running (in a second terminal):
 
     python stats.py
 """

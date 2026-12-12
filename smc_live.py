@@ -1,15 +1,15 @@
 """
-SMC (BOS / CHoCH, вход на ретесте) на бумажном счёте — живой режим внутри бота.
+SMC (BOS / CHoCH, entry on the retest) on a paper account: live mode inside the bot.
 
-Правила — те же, что в smc_backtest.py:
-  • часовые свечи; вершина/впадина = нет более высокой/низкой по SWING свечей с каждой стороны
-    (подтверждается через SWING часов);
-  • пробой = закрытие часа за последней подтверждённой вершиной/впадиной; по тренду — BOS, против — CHoCH;
-  • вход лимиткой на пробитом уровне, если цена вернётся за него на 0.05% в течение RETEST часов;
-  • стоп за откатом между вершиной и пробоем; цель TARGET×риск; безубыток после +1 риска; выход через MAXHOLD ч.
+Rules are the same as in smc_backtest.py:
+  • hourly candles; swing high/low = no higher/lower candle for SWING candles on each side
+    (confirmed after SWING hours);
+  • break = hourly close beyond the last confirmed swing high/low; with the trend it is a BOS, against it a CHoCH;
+  • limit entry at the broken level, if the price comes back beyond it by 0.05% within RETEST hours;
+  • stop behind the pullback between the swing and the break; target TARGET×risk; breakeven after +1 risk; exit after MAXHOLD h.
 
-Бумажный счёт: депозит, риск % на сделку, комиссии maker/taker. Журнал: data/smc_trades.csv,
-состояние: data/smc_state.json (переживает перезапуск; пропуски при сне разбираются по минутным свечам).
+Paper account: deposit, risk % per trade, maker/taker fees. Journal: data/smc_trades.csv,
+state: data/smc_state.json (survives restarts; gaps while asleep are replayed from 1-minute candles).
 """
 import asyncio
 import csv
@@ -52,7 +52,7 @@ def px(p):
 
 
 class Structure:
-    """Рыночная структура одной монеты по закрытым часам (та же логика, что в бэктесте)."""
+    """Market structure of one coin over closed hours (same logic as in the backtest)."""
 
     def __init__(self):
         self.bars = []                  # [t, o, h, l, c]
@@ -62,7 +62,7 @@ class Structure:
         self.pending = None
 
     def add_bar(self, bar):
-        """Добавляет закрытый час. Возвращает новый сетап (dict) или None."""
+        """Adds a closed hour. Returns a new setup (dict) or None."""
         self.bars.append(bar)
         bars, i, S = self.bars, len(self.bars) - 1, SWING
         t, o, hi, lo, c = bar
@@ -73,7 +73,7 @@ class Structure:
                 self.last_high, self.high_broken = (k, hk), False
             if all(lk < bars[m][3] for m in range(k - S, k + S + 1) if m != k):
                 self.last_low, self.low_broken = (k, lk), False
-        # истечение / слом ожидающего сетапа
+        # expiry / break of the pending setup
         p = self.pending
         if p and (i - p["bar"] > RETEST or (c < p["stop"] if p["dir"] > 0 else c > p["stop"])):
             self.pending = None
@@ -96,7 +96,7 @@ class Structure:
                 new = {"bar": i, "t": t, "dir": -1, "level": lvl, "stop": stop, "kind": kind}
         if new:
             self.pending = new
-        if len(self.bars) > 600:                 # держим окно; индексы сдвигаем
+        if len(self.bars) > 600:                 # keep a window; shift the indices
             cut = len(self.bars) - 400
             self.bars = self.bars[cut:]
             for name in ("last_high", "last_low"):
@@ -119,7 +119,7 @@ class SMCEngine:
         self.ready = False
         self._load()
 
-    # ---------- хранение ----------
+    # ---------- storage ----------
     def _path(self, name):
         os.makedirs(DATA_DIR, exist_ok=True)
         return os.path.join(DATA_DIR, name)
@@ -155,7 +155,7 @@ class SMCEngine:
         p = self._path(TRADES)
         return list(csv.DictReader(open(p, encoding="utf-8"))) if os.path.exists(p) else []
 
-    # ---------- данные Bybit ----------
+    # ---------- Bybit data ----------
     async def klines(self, sym, interval, limit=200, start=None, end=None):
         params = {"category": CATEGORY, "symbol": sym, "interval": str(interval), "limit": str(limit)}
         if start:
@@ -181,7 +181,7 @@ class SMCEngine:
             for b in rows:
                 if b[0] + 3600 <= now:
                     st.add_bar(b)
-            # сетап из истории, у которого ретест уже был (или стоп задет), пока бот не смотрел, — не берём
+            # a setup from history whose retest already happened (or stop was hit) while the bot was not watching is skipped
             p = st.pending
             if p:
                 later = [b for b in rows if b[0] > p["t"]]
@@ -197,7 +197,7 @@ class SMCEngine:
                  ", ".join(self.symbols), self.equity, len(self.positions))
 
     async def replay_gap(self):
-        """Бот был выключен: проверяем открытые позиции по минутным свечам за пропуск (осторожно: стоп раньше цели)."""
+        """The bot was off: check open positions over the gap using 1-minute candles (conservative: stop before target)."""
         gap = time.time() - self.last_seen
         if gap < 120 or not self.positions:
             return
@@ -241,7 +241,7 @@ class SMCEngine:
                             await self.announce_setup(sym, new)
             self.save()
 
-    # ---------- торговля ----------
+    # ---------- trading ----------
     async def announce_setup(self, sym, s):
         d = s["dir"]
         risk = abs(s["level"] - s["stop"])
@@ -256,7 +256,7 @@ class SMCEngine:
             return
         pos = self.positions.get(sym)
         if pos:
-            p = self.st[sym].pending       # как в бэктесте: ретест, пока уже в сделке, пропускается
+            p = self.st[sym].pending       # as in the backtest: a retest while already in a trade is skipped
             if p and ((price <= p["level"] * (1 - PENETRATE)) if p["dir"] > 0 else (price >= p["level"] * (1 + PENETRATE))):
                 self.st[sym].pending = None
             d = pos["dir"]
@@ -276,7 +276,7 @@ class SMCEngine:
             return
         d, lvl = p["dir"], p["level"]
         if (price <= p["stop"]) if d > 0 else (price >= p["stop"]):
-            self.st[sym].pending = None              # сетап сломан до входа
+            self.st[sym].pending = None              # setup broke before entry
             return
         if (price <= lvl * (1 - PENETRATE)) if d > 0 else (price >= lvl * (1 + PENETRATE)):
             self.st[sym].pending = None
@@ -321,7 +321,7 @@ class SMCEngine:
                 f"{'Лонг' if d > 0 else 'Шорт'} {px(pos['entry'])} → {px(price)} · {pnl:+,.2f}$ ({r:+.2f}R), комиссия ${fees:.2f}\n"
                 f"Счёт: ${self.equity:,.2f} ({(self.equity / DEPOSIT - 1) * 100:+.2f}% с начала)")
 
-    # ---------- отчёт ----------
+    # ---------- report ----------
     def stats_text(self, prices=None):
         tr = self.trades()
         L = [f"📐 <b>SMC на бумажном счёте</b> (1 ч, BOS/CHoCH, ретест, цель {TARGET:g}R)",

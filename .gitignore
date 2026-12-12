@@ -1,0 +1,17 @@
+# secrets
+.env
+# bot journals and state
+data/
+# downloaded market history (large)
+history/
+# generated outputs
+*.html
+smc_trades.csv
+absorb_*.csv
+*.zip
+__pycache__/
+*.pyc
+.venv/
+venv/
+.vscode/
+.idea/

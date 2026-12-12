@@ -8,7 +8,7 @@ A Telegram bot and a set of backtests that test, with controls and pre-registere
 **Result: neither idea beats random entries after fees.** The project is mostly about *how* that was established. It covers a live paper-trading bot, 27M+ historical trades and two years of minute candles, plus the backtest traps found and fixed along the way.
 
 > No real money was used. Everything is paper trading or historical simulation.
-> Full write-ups (in Russian): [research report](docs/report.ru.md) ([PDF](docs/report.ru.pdf)) and the [experiment journal](docs/journal.ru.pdf), with every test's prediction recorded *before* it was run.
+> Full write-ups: the [research report](docs/report.md) and the [experiment journal](docs/journal.md), with every test's prediction recorded *before* it was run. Russian originals are in [docs/ru](docs/ru).
 
 ---
 
@@ -42,7 +42,7 @@ The rules were fixed before testing: swing points (3 bars each side, confirmed w
 
 **Baseline (BTC/ETH/SOL, 1 year, 852 trades):** −0.11% per trade after fees, the same as random entries with identical stops.
 
-Every follow-up test was written into the [journal](docs/journal.ru.pdf) **before** running, with a prediction, a success criterion and a decision rule:
+Every follow-up test was written into the [journal](docs/journal.md) **before** running, with a prediction, a success criterion and a decision rule:
 
 | # | Test | Outcome |
 |---|---|---|
@@ -75,9 +75,9 @@ bot.py           live bot: Bybit WebSocket, signals, paper positions, Telegram, 
 smc_live.py      SMC strategy on a $1,000 paper account inside the bot
 stats.py         print bot statistics from the journals
 docs/
-  report.ru.md / .pdf   full research report (Russian)
-  journal.ru.pdf        experiment journal: timeline and pre-registered tests
-  USAGE.ru.md           how to run (Russian)
+  report.md        full research report
+  journal.md       experiment journal: timeline and pre-registered tests with outcomes
+  ru/              Russian originals of the report (md, pdf) and journal (pdf)
 research/
   explore.py       slice the live journal by 9 features
   absorb.py        absorption / hidden-seller analysis on raw trades (Bybit, Binance)
